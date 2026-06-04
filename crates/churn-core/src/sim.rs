@@ -16,7 +16,7 @@ use crate::rng::DetRng;
 use crate::scenario::{Inject, Scenario};
 use crate::time::Time;
 use crate::trace::Trace;
-use crate::worker::{Worker, WorkerState};
+use crate::worker::Worker;
 
 pub struct Simulator {
     clock: Time,
@@ -74,7 +74,8 @@ impl Simulator {
             self.workers.insert(spec.id, w);
             // Initial cohort (join_at == 0) starts a state fetch immediately;
             // later joiners are scheduled at their join time.
-            self.queue.schedule(spec.join_at, Op::JoinFetchComplete { id: spec.id });
+            self.queue
+                .schedule(spec.join_at, Op::JoinFetchComplete { id: spec.id });
         }
     }
 
@@ -113,7 +114,11 @@ impl Simulator {
                 if let Some(w) = self.workers.get_mut(&id) {
                     w.make_slow(factor);
                 }
-                self.emit(Event::WorkerSlowed { at: self.clock, id, factor });
+                self.emit(Event::WorkerSlowed {
+                    at: self.clock,
+                    id,
+                    factor,
+                });
             }
             Inject::Partition { groups, .. } => {
                 self.network.set_partition(groups);
@@ -137,7 +142,9 @@ impl Simulator {
     /// Schedule the next inner step for a worker if it is participating and has
     /// inner steps left this round.
     fn schedule_inner_step(&mut self, id: WorkerId) {
-        let Some(w) = self.workers.get(&id) else { return };
+        let Some(w) = self.workers.get(&id) else {
+            return;
+        };
         if !w.is_participating() {
             return;
         }
@@ -150,15 +157,22 @@ impl Simulator {
         let dur = self.rng.duration(mean, jitter);
         self.metrics.compute_busy_time += dur;
         let at = self.clock.saturating_add(dur);
-        self.queue
-            .schedule(at, Op::InnerStepComplete { id, round: self.current_round });
+        self.queue.schedule(
+            at,
+            Op::InnerStepComplete {
+                id,
+                round: self.current_round,
+            },
+        );
     }
 
     /// Handle a finished state fetch: activate the worker, add to membership,
     /// and kick off its inner steps for the current round.
     fn on_join_fetch_complete(&mut self, id: WorkerId, policy: &mut dyn Policy) {
         let _ = policy; // baseline ignores joins; kept for symmetry with phase 2
-        let Some(w) = self.workers.get_mut(&id) else { return };
+        let Some(w) = self.workers.get_mut(&id) else {
+            return;
+        };
         if !w.is_alive() {
             return;
         }
@@ -182,7 +196,9 @@ impl Simulator {
         if round != self.current_round {
             return; // stale event from a prior round
         }
-        let Some(w) = self.workers.get(&id) else { return };
+        let Some(w) = self.workers.get(&id) else {
+            return;
+        };
         if !w.is_participating() {
             return;
         }
@@ -191,7 +207,12 @@ impl Simulator {
             *p += 1;
             *p
         };
-        self.emit(Event::InnerStepDone { at: self.clock, id, round, step: step - 1 });
+        self.emit(Event::InnerStepDone {
+            at: self.clock,
+            id,
+            round,
+            step: step - 1,
+        });
         if step < self.scenario.inner_steps {
             self.schedule_inner_step(id);
         } else {
@@ -206,13 +227,26 @@ impl Simulator {
             self.barrier_opened_at = Some(self.clock);
             let plan = policy.on_barrier_open(&self.membership, self.clock);
             let deadline = plan.deadline;
-            self.emit(Event::BarrierOpened { at: self.clock, round: self.current_round, deadline });
+            self.emit(Event::BarrierOpened {
+                at: self.clock,
+                round: self.current_round,
+                deadline,
+            });
             if let Some(d) = deadline {
-                self.queue.schedule(d, Op::BarrierDeadline { round: self.current_round });
+                self.queue.schedule(
+                    d,
+                    Op::BarrierDeadline {
+                        round: self.current_round,
+                    },
+                );
             }
         }
         self.arrived.push(id);
-        self.emit(Event::MemberArrived { at: self.clock, id, round: self.current_round });
+        self.emit(Event::MemberArrived {
+            at: self.clock,
+            id,
+            round: self.current_round,
+        });
         let _ = policy.on_member_arrived(id, self.clock);
         // Baseline resolves when every current participant has arrived.
         let participants = self.membership.len();
@@ -224,8 +258,7 @@ impl Simulator {
     /// Resolve the outer step: attribute straggler stall, emit the resolution,
     /// and schedule the modeled collective.
     fn resolve_round(&mut self, policy: &mut dyn Policy) {
-        let resolution =
-            policy.on_deadline(&self.arrived.clone(), &self.membership);
+        let resolution = policy.on_deadline(&self.arrived.clone(), &self.membership);
         let participants = match resolution {
             crate::policy::RoundResolution::Resolve { participants } => participants,
             crate::policy::RoundResolution::Wait => return,
@@ -243,7 +276,12 @@ impl Simulator {
         let bytes = self.scenario.state_bytes;
         let dur = self.network.collective_duration(participants.len(), bytes);
         let at = self.clock.saturating_add(dur.0);
-        self.queue.schedule(at, Op::CollectiveComplete { round: self.current_round });
+        self.queue.schedule(
+            at,
+            Op::CollectiveComplete {
+                round: self.current_round,
+            },
+        );
     }
 
     /// The collective finished: advance to the next round and restart inner steps.
@@ -279,7 +317,9 @@ impl Simulator {
             }
             match op {
                 Op::JoinFetchComplete { id } => self.on_join_fetch_complete(id, policy),
-                Op::InnerStepComplete { id, round } => self.on_inner_step_complete(id, round, policy),
+                Op::InnerStepComplete { id, round } => {
+                    self.on_inner_step_complete(id, round, policy)
+                }
                 Op::Inject { index } => self.apply_inject(index),
                 Op::CollectiveComplete { round } => self.on_collective_complete(round),
                 Op::BarrierDeadline { round } => self.on_barrier_deadline(round, policy),
@@ -347,7 +387,11 @@ impl Simulator {
         self.emit(Event::WorkerEvicted { at: self.clock, id });
         if self.barrier_opened_at.is_some() {
             let participants = self.membership.len();
-            let arrived_live = self.arrived.iter().filter(|a| self.membership.contains(**a)).count();
+            let arrived_live = self
+                .arrived
+                .iter()
+                .filter(|a| self.membership.contains(**a))
+                .count();
             if arrived_live >= participants && participants > 0 {
                 // Drop any arrivals that are no longer members, then resolve.
                 self.arrived.retain(|a| self.membership.contains(*a));
@@ -361,6 +405,7 @@ impl Simulator {
 mod tests {
     use super::*;
     use crate::scenario::WorkerSpec;
+    use crate::worker::WorkerState;
 
     fn one_worker_scenario() -> Scenario {
         Scenario {
@@ -371,7 +416,10 @@ mod tests {
                 inner_step_mean: 1000,
                 inner_step_jitter: 0,
             }],
-            injects: vec![Inject::Crash { id: WorkerId(0), at: Time(5000) }],
+            injects: vec![Inject::Crash {
+                id: WorkerId(0),
+                at: Time(5000),
+            }],
             inner_steps: 2,
             target_outer_steps: 1,
             horizon: Time(1_000_000),
@@ -395,8 +443,18 @@ mod tests {
         Scenario {
             seed: 1,
             workers: vec![
-                WorkerSpec { id: WorkerId(0), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
-                WorkerSpec { id: WorkerId(1), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+                WorkerSpec {
+                    id: WorkerId(0),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+                WorkerSpec {
+                    id: WorkerId(1),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
             ],
             injects: vec![],
             inner_steps: 2,
@@ -418,13 +476,11 @@ mod tests {
         sim.run(&mut policy);
         assert_eq!(sim.metrics().outer_steps_completed, 1);
         // The last event of round 0 must be its resolution with both members.
-        let resolved = sim
-            .trace()
-            .events()
-            .iter()
-            .any(|e| matches!(e,
+        let resolved = sim.trace().events().iter().any(|e| {
+            matches!(e,
                 Event::OuterStepResolved { round: 0, participants, .. }
-                if participants.len() == 2));
+                if participants.len() == 2)
+        });
         assert!(resolved, "expected round 0 to resolve with both workers");
     }
 
@@ -434,10 +490,23 @@ mod tests {
         Scenario {
             seed: 1,
             workers: vec![
-                WorkerSpec { id: WorkerId(0), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
-                WorkerSpec { id: WorkerId(1), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+                WorkerSpec {
+                    id: WorkerId(0),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+                WorkerSpec {
+                    id: WorkerId(1),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
             ],
-            injects: vec![Inject::Crash { id: WorkerId(1), at: Time(500) }],
+            injects: vec![Inject::Crash {
+                id: WorkerId(1),
+                at: Time(500),
+            }],
             inner_steps: 2,
             target_outer_steps: 1,
             horizon: Time(1_000_000),
@@ -477,7 +546,10 @@ mod tests {
         assert!(sim.membership.contains(WorkerId(0)));
         assert_eq!(
             sim.trace().events(),
-            &[Event::WorkerCrashed { at: Time(5000), id: WorkerId(0) }]
+            &[Event::WorkerCrashed {
+                at: Time(5000),
+                id: WorkerId(0)
+            }]
         );
     }
 }

@@ -61,8 +61,15 @@ mod tests {
     #[test]
     fn jsonl_round_trips() {
         let mut t = Trace::new();
-        t.push(Event::WorkerJoined { at: Time(0), id: WorkerId(0) });
-        t.push(Event::OuterStepResolved { at: Time(10), round: 0, participants: vec![WorkerId(0)] });
+        t.push(Event::WorkerJoined {
+            at: Time(0),
+            id: WorkerId(0),
+        });
+        t.push(Event::OuterStepResolved {
+            at: Time(10),
+            round: 0,
+            participants: vec![WorkerId(0)],
+        });
         let text = t.to_jsonl();
         assert_eq!(text.lines().count(), 2);
         let back = Trace::from_jsonl(&text).unwrap();

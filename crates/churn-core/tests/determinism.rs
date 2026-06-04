@@ -1,10 +1,10 @@
 //! Determinism is an invariant, not a feature: two runs of the same seed +
 //! scenario must produce byte-identical traces.
 
-use churn_core::{BaselinePolicy, Scenario, Simulator};
-use churn_core::scenario::{Inject, WorkerSpec};
 use churn_core::ids::WorkerId;
+use churn_core::scenario::{Inject, WorkerSpec};
 use churn_core::time::Time;
+use churn_core::{BaselinePolicy, Scenario, Simulator};
 use proptest::prelude::*;
 
 fn run_to_jsonl(scenario: Scenario) -> String {

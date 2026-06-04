@@ -9,19 +9,62 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum Event {
-    WorkerJoined { at: Time, id: WorkerId },
-    WorkerActivated { at: Time, id: WorkerId },
-    WorkerLeft { at: Time, id: WorkerId },
-    WorkerCrashed { at: Time, id: WorkerId },
-    WorkerSlowed { at: Time, id: WorkerId, factor: u32 },
-    InnerStepDone { at: Time, id: WorkerId, round: u64, step: u32 },
-    BarrierOpened { at: Time, round: u64, deadline: Option<Time> },
-    MemberArrived { at: Time, id: WorkerId, round: u64 },
-    HeartbeatMiss { at: Time, id: WorkerId },
-    WorkerEvicted { at: Time, id: WorkerId },
-    PartitionSet { at: Time },
-    PartitionCleared { at: Time },
-    OuterStepResolved { at: Time, round: u64, participants: Vec<WorkerId> },
+    WorkerJoined {
+        at: Time,
+        id: WorkerId,
+    },
+    WorkerActivated {
+        at: Time,
+        id: WorkerId,
+    },
+    WorkerLeft {
+        at: Time,
+        id: WorkerId,
+    },
+    WorkerCrashed {
+        at: Time,
+        id: WorkerId,
+    },
+    WorkerSlowed {
+        at: Time,
+        id: WorkerId,
+        factor: u32,
+    },
+    InnerStepDone {
+        at: Time,
+        id: WorkerId,
+        round: u64,
+        step: u32,
+    },
+    BarrierOpened {
+        at: Time,
+        round: u64,
+        deadline: Option<Time>,
+    },
+    MemberArrived {
+        at: Time,
+        id: WorkerId,
+        round: u64,
+    },
+    HeartbeatMiss {
+        at: Time,
+        id: WorkerId,
+    },
+    WorkerEvicted {
+        at: Time,
+        id: WorkerId,
+    },
+    PartitionSet {
+        at: Time,
+    },
+    PartitionCleared {
+        at: Time,
+    },
+    OuterStepResolved {
+        at: Time,
+        round: u64,
+        participants: Vec<WorkerId>,
+    },
 }
 
 impl Event {
@@ -50,7 +93,10 @@ mod tests {
 
     #[test]
     fn at_returns_event_time() {
-        let e = Event::WorkerJoined { at: Time(42), id: WorkerId(1) };
+        let e = Event::WorkerJoined {
+            at: Time(42),
+            id: WorkerId(1),
+        };
         assert_eq!(e.at(), Time(42));
     }
 
