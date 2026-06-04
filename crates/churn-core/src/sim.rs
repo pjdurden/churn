@@ -199,8 +199,10 @@ impl Simulator {
         let dur = self.network.transfer_duration(self.scenario.state_bytes);
         self.metrics.joiner_stall_time += dur.0;
         self.emit(Event::JoinFetchStarted { at: self.clock, id });
-        self.queue
-            .schedule(self.clock.saturating_add(dur.0), Op::JoinFetchComplete { id });
+        self.queue.schedule(
+            self.clock.saturating_add(dur.0),
+            Op::JoinFetchComplete { id },
+        );
     }
 
     /// A worker's shared-state fetch finished. The initial cohort (clock 0, no round
@@ -670,10 +672,30 @@ mod tests {
         Scenario {
             seed: 1,
             workers: vec![
-                WorkerSpec { id: WorkerId(0), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
-                WorkerSpec { id: WorkerId(1), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
-                WorkerSpec { id: WorkerId(2), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
-                WorkerSpec { id: WorkerId(3), join_at: Time(3000), inner_step_mean: 1000, inner_step_jitter: 0 },
+                WorkerSpec {
+                    id: WorkerId(0),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+                WorkerSpec {
+                    id: WorkerId(1),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+                WorkerSpec {
+                    id: WorkerId(2),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+                WorkerSpec {
+                    id: WorkerId(3),
+                    join_at: Time(3000),
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
             ],
             injects: vec![],
             inner_steps: 2,
@@ -730,17 +752,23 @@ mod tests {
             .events()
             .iter()
             .filter_map(|e| match e {
-                Event::OuterStepResolved { round, participants, .. }
-                    if participants.contains(&WorkerId(3)) =>
-                {
-                    Some(*round)
-                }
+                Event::OuterStepResolved {
+                    round,
+                    participants,
+                    ..
+                } if participants.contains(&WorkerId(3)) => Some(*round),
                 _ => None,
             })
             .collect();
         w3_rounds.sort_unstable();
-        assert!(!w3_rounds.is_empty(), "w3 should participate in at least one round");
-        assert!(w3_rounds.iter().all(|&r| r >= 2), "w3 entered too early: {w3_rounds:?}");
+        assert!(
+            !w3_rounds.is_empty(),
+            "w3 should participate in at least one round"
+        );
+        assert!(
+            w3_rounds.iter().all(|&r| r >= 2),
+            "w3 entered too early: {w3_rounds:?}"
+        );
         let activated = sim
             .trace()
             .events()
