@@ -164,7 +164,11 @@ fn late_joiner_stall_and_boundary_entry() {
     let mut sim = Simulator::new(late_joiner_scenario_file());
     let mut policy = BaselinePolicy::new();
     sim.run(&mut policy);
-    assert_eq!(sim.metrics().joiner_stall_time, 110, "one late joiner fetch = 110us");
+    assert_eq!(
+        sim.metrics().joiner_stall_time,
+        110,
+        "one late joiner fetch = 110us"
+    );
     let has_started = sim
         .trace()
         .events()

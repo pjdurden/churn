@@ -144,7 +144,10 @@ mod tests {
 
     #[test]
     fn join_fetch_started_round_trips_through_json() {
-        let e = Event::JoinFetchStarted { at: Time(3000), id: WorkerId(3) };
+        let e = Event::JoinFetchStarted {
+            at: Time(3000),
+            id: WorkerId(3),
+        };
         let json = serde_json::to_string(&e).unwrap();
         assert!(json.contains("\"kind\":\"JoinFetchStarted\""));
         assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), e);
