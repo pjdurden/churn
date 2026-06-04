@@ -58,3 +58,20 @@ proptest! {
         prop_assert_eq!(a, b);
     }
 }
+
+fn run_straggler_to_jsonl(scenario: Scenario) -> String {
+    let mut sim = Simulator::new(scenario);
+    let mut policy = churn_core::StragglerPolicy::new(churn_core::StragglerConfig::default());
+    sim.run(&mut policy);
+    sim.trace().to_jsonl()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(200))]
+    #[test]
+    fn straggler_same_seed_same_trace(scenario in arb_scenario()) {
+        let a = run_straggler_to_jsonl(scenario.clone());
+        let b = run_straggler_to_jsonl(scenario);
+        prop_assert_eq!(a, b);
+    }
+}

@@ -39,6 +39,10 @@ pub enum Inject {
     ClearPartition {
         at: Time,
     },
+    Restore {
+        id: WorkerId,
+        at: Time,
+    },
 }
 
 impl Inject {
@@ -48,7 +52,8 @@ impl Inject {
             | Inject::Leave { at, .. }
             | Inject::Slow { at, .. }
             | Inject::Partition { at, .. }
-            | Inject::ClearPartition { at } => *at,
+            | Inject::ClearPartition { at }
+            | Inject::Restore { at, .. } => *at,
         }
     }
 }
@@ -97,6 +102,20 @@ mod tests {
             .at(),
             Time(50)
         );
+    }
+
+    #[test]
+    fn restore_inject_parses() {
+        let j = r#"{"op":"Restore","id":3,"at":14000}"#;
+        let inj: Inject = serde_json::from_str(j).unwrap();
+        assert_eq!(
+            inj,
+            Inject::Restore {
+                id: WorkerId(3),
+                at: Time(14000)
+            }
+        );
+        assert_eq!(inj.at(), Time(14000));
     }
 
     #[test]

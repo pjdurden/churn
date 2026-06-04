@@ -16,6 +16,8 @@ pub struct Metrics {
     /// Time spent waiting on joiners fetching shared state.
     pub joiner_stall_time: u64,
     pub evictions: u64,
+    /// Number of WorkerSidelined events (late-but-alive exclusions, not evictions).
+    pub sidelines: u64,
 }
 
 impl Metrics {
@@ -27,6 +29,7 @@ impl Metrics {
             straggler_stall_time: 0,
             joiner_stall_time: 0,
             evictions: 0,
+            sidelines: 0,
         }
     }
 
@@ -69,5 +72,10 @@ mod tests {
     #[test]
     fn empty_metrics_utilization_is_one() {
         assert_eq!(Metrics::new().utilization(), 1.0);
+    }
+
+    #[test]
+    fn new_metrics_has_zero_sidelines() {
+        assert_eq!(Metrics::new().sidelines, 0);
     }
 }
