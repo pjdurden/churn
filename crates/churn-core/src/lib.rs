@@ -12,3 +12,6 @@ pub use rng::DetRng;
 
 pub mod ids;
 pub use ids::WorkerId;
+
+pub mod worker;
+pub use worker::{Worker, WorkerState};
