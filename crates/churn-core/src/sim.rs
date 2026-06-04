@@ -84,9 +84,14 @@ impl Simulator {
                 spec.inner_step_jitter,
             );
             self.workers.insert(id, Worker::new(id, mean, jitter));
-            // Initial cohort (join_at == 0) starts a state fetch immediately;
-            // later joiners are scheduled at their join time.
-            self.queue.schedule(join_at, Op::JoinFetchComplete { id });
+            // The initial cohort (join_at == 0) has no shared state to fetch yet, so
+            // it is admitted directly (byte-identical to before). A late joiner
+            // (join_at > 0) goes through a bandwidth-modeled state fetch first.
+            if join_at == Time::ZERO {
+                self.queue.schedule(join_at, Op::JoinFetchComplete { id });
+            } else {
+                self.queue.schedule(join_at, Op::JoinFetchStart { id });
+            }
         }
     }
 
@@ -181,6 +186,17 @@ impl Simulator {
                 round: self.current_round,
             },
         );
+    }
+
+    /// A late joiner begins fetching shared state (bandwidth-modeled). Charge the
+    /// fetch latency to `joiner_stall_time`, mark it in the trace, and schedule the
+    /// fetch to complete that much later.
+    fn on_join_fetch_start(&mut self, id: WorkerId) {
+        let dur = self.network.transfer_duration(self.scenario.state_bytes);
+        self.metrics.joiner_stall_time += dur.0;
+        self.emit(Event::JoinFetchStarted { at: self.clock, id });
+        self.queue
+            .schedule(self.clock.saturating_add(dur.0), Op::JoinFetchComplete { id });
     }
 
     /// Handle a finished state fetch: activate the worker, add to membership,
@@ -390,6 +406,7 @@ impl Simulator {
             }
             match op {
                 Op::JoinFetchComplete { id } => self.on_join_fetch_complete(id, policy),
+                Op::JoinFetchStart { id } => self.on_join_fetch_start(id),
                 Op::InnerStepComplete { id, round } => {
                     self.on_inner_step_complete(id, round, policy)
                 }
@@ -617,6 +634,58 @@ mod tests {
             .iter()
             .any(|e| matches!(e, Event::WorkerEvicted { id, .. } if *id == WorkerId(1)));
         assert!(evicted, "worker 1 should have been evicted");
+    }
+
+    fn late_joiner_scenario() -> Scenario {
+        // Three-worker cohort; worker 3 joins mid-run (during round 1).
+        Scenario {
+            seed: 1,
+            workers: vec![
+                WorkerSpec { id: WorkerId(0), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+                WorkerSpec { id: WorkerId(1), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+                WorkerSpec { id: WorkerId(2), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+                WorkerSpec { id: WorkerId(3), join_at: Time(3000), inner_step_mean: 1000, inner_step_jitter: 0 },
+            ],
+            injects: vec![],
+            inner_steps: 2,
+            target_outer_steps: 4,
+            horizon: Time(1_000_000),
+            heartbeat_period: 100_000,
+            heartbeat_miss_threshold: 5,
+            base_latency: 100,
+            bandwidth_bpus: 10,
+            state_bytes: 100,
+        }
+    }
+
+    #[test]
+    fn late_joiner_pays_fetch_latency() {
+        use crate::policy::BaselinePolicy;
+        let mut sim = Simulator::new(late_joiner_scenario());
+        let mut policy = BaselinePolicy::new();
+        sim.run(&mut policy);
+        // transfer_duration(state_bytes=100) = base_latency(100) + 100/bw(10) = 110.
+        assert_eq!(sim.metrics().joiner_stall_time, 110);
+        let started = sim
+            .trace()
+            .events()
+            .iter()
+            .find_map(|e| match e {
+                Event::JoinFetchStarted { at, id } if *id == WorkerId(3) => Some(at.0),
+                _ => None,
+            })
+            .expect("JoinFetchStarted for w3");
+        let joined = sim
+            .trace()
+            .events()
+            .iter()
+            .find_map(|e| match e {
+                Event::WorkerJoined { at, id } if *id == WorkerId(3) => Some(at.0),
+                _ => None,
+            })
+            .expect("WorkerJoined for w3");
+        assert_eq!(started, 3000);
+        assert_eq!(joined - started, 110);
     }
 
     #[test]

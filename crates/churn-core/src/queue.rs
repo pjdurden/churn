@@ -14,6 +14,8 @@ pub enum Op {
     InnerStepComplete { id: WorkerId, round: u64 },
     /// A worker's shared-state fetch finished; it can enter the outer step.
     JoinFetchComplete { id: WorkerId },
+    /// A late joiner begins fetching shared state from a peer (bandwidth-modeled).
+    JoinFetchStart { id: WorkerId },
     /// Periodic heartbeat tick for a worker.
     HeartbeatTick { id: WorkerId },
     /// The round's barrier deadline fired.
