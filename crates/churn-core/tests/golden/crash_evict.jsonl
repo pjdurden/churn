@@ -1,0 +1,12 @@
+{"kind":"WorkerJoined","at":0,"id":0}
+{"kind":"WorkerActivated","at":0,"id":0}
+{"kind":"WorkerJoined","at":0,"id":1}
+{"kind":"WorkerActivated","at":0,"id":1}
+{"kind":"WorkerCrashed","at":500,"id":1}
+{"kind":"InnerStepDone","at":1000,"id":0,"round":0,"step":0}
+{"kind":"InnerStepDone","at":2000,"id":0,"round":0,"step":1}
+{"kind":"BarrierOpened","at":2000,"round":0,"deadline":null}
+{"kind":"MemberArrived","at":2000,"id":0,"round":0}
+{"kind":"HeartbeatMiss","at":2000,"id":1}
+{"kind":"WorkerEvicted","at":2000,"id":1}
+{"kind":"OuterStepResolved","at":2000,"round":0,"participants":[0]}
