@@ -9,3 +9,6 @@ pub use time::Time;
 
 pub mod rng;
 pub use rng::DetRng;
+
+pub mod ids;
+pub use ids::WorkerId;
