@@ -1,0 +1,8 @@
+/target
+Cargo.lock
+__pycache__/
+*.pyc
+.venv/
+dist/
+*.so
+scripts/sign-commits.sh
