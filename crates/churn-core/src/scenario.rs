@@ -70,7 +70,10 @@ pub struct Scenario {
     pub base_latency: u64,
     /// Bytes per microsecond of aggregate bandwidth.
     pub bandwidth_bpus: u64,
-    /// Shared-state size a joiner fetches, and the collective payload size.
+    /// Payload size (bytes) of the per-round collective. Phase 1 uses this only for
+    /// the collective's bandwidth term; it does NOT yet model joiner state-fetch
+    /// duration (that, via `Network::transfer_duration`, is deferred — see the plan's
+    /// "joiner-stall modeling" follow-up).
     pub state_bytes: u64,
 }
 

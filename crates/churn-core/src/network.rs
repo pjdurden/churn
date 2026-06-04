@@ -49,13 +49,15 @@ impl Network {
 
     /// Duration of an all-reduce-style collective over `n` participants moving
     /// `bytes` of payload: a `log2(n)`-depth latency term plus a bandwidth term.
+    /// A lone participant (`n <= 1`) communicates with nobody, so the latency term
+    /// is zero — only the (self-)bandwidth term remains.
     pub fn collective_duration(&self, n: usize, bytes: u64) -> Time {
         let depth = if n <= 1 {
             0
         } else {
             (usize::BITS - (n - 1).leading_zeros()) as u64
         };
-        let latency_term = self.base_latency.saturating_mul(depth.max(1));
+        let latency_term = self.base_latency.saturating_mul(depth);
         let bw_term = bytes / self.bandwidth_bpus;
         Time(latency_term.saturating_add(bw_term))
     }
@@ -98,6 +100,15 @@ mod tests {
         assert!(d2 > d1);
         let d3 = net.collective_duration(2, 1000); // +1000/10 = +100us
         assert_eq!(d3.0, d1.0 + 100);
+    }
+
+    #[test]
+    fn collective_duration_has_no_latency_for_single_participant() {
+        let net = Network::new(100, 10);
+        // A lone participant talks to nobody: zero latency, only the bandwidth term.
+        assert_eq!(net.collective_duration(1, 0), Time(0));
+        assert_eq!(net.collective_duration(1, 1000), Time(100)); // 1000/10, no hop
+        assert_eq!(net.collective_duration(0, 0), Time(0));
     }
 
     #[test]
