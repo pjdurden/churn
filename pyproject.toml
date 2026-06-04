@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1,<2"]
+build-backend = "maturin"
+
+[project]
+name = "churn"
+version = "0.1.0"
+description = "Deterministic discrete-event simulator for elastic-membership DiLoCo training"
+requires-python = ">=3.9"
+
+[tool.maturin]
+python-source = "python"
+module-name = "churn._native"
+manifest-path = "crates/churn-py/Cargo.toml"
