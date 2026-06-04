@@ -39,6 +39,9 @@ pub struct Simulator {
     round_started_at: Time,
     /// Time the barrier opened (first arrival), if it has.
     barrier_opened_at: Option<Time>,
+    /// True once the current round has resolved, so a late `BarrierDeadline` op (or
+    /// any other re-entry) cannot resolve the same round twice. Reset each round.
+    barrier_resolved: bool,
 }
 
 impl Simulator {
@@ -58,6 +61,7 @@ impl Simulator {
             metrics: Metrics::new(),
             scenario,
             current_round: 0,
+            barrier_resolved: false,
             inner_progress: BTreeMap::new(),
             arrived: Vec::new(),
             round_started_at: Time::ZERO,
@@ -134,6 +138,12 @@ impl Simulator {
             Inject::ClearPartition { .. } => {
                 self.network.clear_partition();
                 self.emit(Event::PartitionCleared { at: self.clock });
+            }
+            Inject::Restore { id, .. } => {
+                if let Some(w) = self.workers.get_mut(&id) {
+                    w.restore();
+                }
+                self.emit(Event::WorkerRestored { at: self.clock, id });
             }
         }
     }
@@ -268,16 +278,53 @@ impl Simulator {
         }
     }
 
-    /// Resolve the outer step: attribute straggler stall, emit the resolution,
+    /// Resolve the outer step: evict the policy's named slow nodes, sideline the
+    /// remaining non-participants, attribute straggler stall, emit the resolution,
     /// and schedule the modeled collective.
     fn resolve_round(&mut self, policy: &mut dyn Policy) {
-        let resolution = policy.on_deadline(&self.arrived, &self.membership);
-        let participants = match resolution {
-            crate::policy::RoundResolution::Resolve { participants } => participants,
+        // A round resolves at most once: if all members arrive before the soft
+        // deadline, the full-arrival path resolves here and the later `BarrierDeadline`
+        // op must be a no-op (it still references this round, which has not yet
+        // advanced). Guard before consulting the policy so `on_deadline` is not
+        // invoked twice for one round.
+        if self.barrier_resolved {
+            return;
+        }
+        // Drop any arrivals that are no longer members (a graceful `Leave`, or an
+        // eviction while the barrier was open) so the policy never sees a phantom
+        // arrival in its quorum math or resolves with a non-member participant.
+        self.arrived.retain(|a| self.membership.contains(*a));
+        let (participants, evict) = match policy.on_deadline(&self.arrived, &self.membership) {
+            crate::policy::RoundResolution::Resolve {
+                participants,
+                evict,
+            } => (participants, evict),
             crate::policy::RoundResolution::Wait => return,
         };
-        // Straggler stall = time from barrier open to last arrival (everyone past
-        // the barrier idled waiting for the slowest).
+        self.barrier_resolved = true;
+        // Evict persistently-slow nodes the policy named (no barrier re-resolve —
+        // we are already resolving this round).
+        for id in &evict {
+            self.record_eviction(*id);
+        }
+        // Sideline = members still present that are not participating this round.
+        let sidelined: Vec<WorkerId> = self
+            .membership
+            .ids()
+            .iter()
+            .copied()
+            .filter(|id| !participants.contains(id))
+            .collect();
+        for id in sidelined {
+            self.metrics.sidelines += 1;
+            self.emit(Event::WorkerSidelined {
+                at: self.clock,
+                id,
+                round: self.current_round,
+            });
+        }
+        // Straggler stall = time from barrier open to resolution (everyone past
+        // the barrier idled waiting for the slowest arrival or the deadline).
         if let Some(opened) = self.barrier_opened_at {
             self.metrics.straggler_stall_time += self.clock.0.saturating_sub(opened.0);
         }
@@ -297,6 +344,18 @@ impl Simulator {
         );
     }
 
+    /// Remove a worker from membership, count the eviction, and emit the event —
+    /// WITHOUT the barrier re-resolve check. Used by `resolve_round` (already
+    /// resolving) and by `evict` (which adds the heartbeat-path re-resolve).
+    fn record_eviction(&mut self, id: WorkerId) {
+        if !self.membership.contains(id) {
+            return;
+        }
+        self.membership.remove(id);
+        self.metrics.evictions += 1;
+        self.emit(Event::WorkerEvicted { at: self.clock, id });
+    }
+
     /// The collective finished: advance to the next round and restart inner steps.
     fn on_collective_complete(&mut self, round: u64) {
         if round != self.current_round {
@@ -307,6 +366,7 @@ impl Simulator {
         self.current_round += 1;
         self.arrived.clear();
         self.barrier_opened_at = None;
+        self.barrier_resolved = false;
         self.round_started_at = self.clock;
         for id in &self.inner_progress.keys().copied().collect::<Vec<_>>() {
             self.inner_progress.insert(*id, 0);
@@ -404,9 +464,7 @@ impl Simulator {
         if !self.membership.contains(id) {
             return;
         }
-        self.membership.remove(id);
-        self.metrics.evictions += 1;
-        self.emit(Event::WorkerEvicted { at: self.clock, id });
+        self.record_eviction(id);
         if self.barrier_opened_at.is_some() {
             let participants = self.membership.len();
             let arrived_live = self

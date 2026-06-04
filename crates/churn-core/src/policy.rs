@@ -8,12 +8,12 @@ use crate::membership::Membership;
 use crate::time::Time;
 
 /// What the policy decides when a barrier opens.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BarrierPlan {
-    /// Soft deadline; `None` means "wait indefinitely for full membership".
+    /// Soft deadline; `None` means "wait indefinitely for full membership". The
+    /// quorum/partial-participation decision is made by the policy in `on_deadline`,
+    /// so the engine only needs the deadline here.
     pub deadline: Option<Time>,
-    /// Fraction of current membership required to resolve the round.
-    pub quorum: f64,
 }
 
 /// What the policy asks the engine to do to one worker.
@@ -30,9 +30,14 @@ pub enum Action {
 /// How the round resolves when the deadline fires.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoundResolution {
-    /// Resolve the outer step with exactly these participants.
-    Resolve { participants: Vec<WorkerId> },
-    /// Keep waiting (no quorum yet).
+    /// Resolve the outer step with exactly `participants`; evict each id in
+    /// `evict` (persistently-slow nodes). The engine derives the sidelined set as
+    /// `membership − participants − evict` and emits `WorkerSidelined` for them.
+    Resolve {
+        participants: Vec<WorkerId>,
+        evict: Vec<WorkerId>,
+    },
+    /// Keep waiting (quorum not yet met).
     Wait,
 }
 
@@ -65,10 +70,7 @@ impl BaselinePolicy {
 
 impl Policy for BaselinePolicy {
     fn on_barrier_open(&mut self, _m: &Membership, _clock: Time) -> BarrierPlan {
-        BarrierPlan {
-            deadline: None,
-            quorum: 1.0,
-        }
+        BarrierPlan { deadline: None }
     }
 
     fn on_member_arrived(&mut self, _id: WorkerId, _clock: Time) -> Action {
@@ -81,10 +83,12 @@ impl Policy for BaselinePolicy {
 
     fn on_deadline(&mut self, arrived: &[WorkerId], m: &Membership) -> RoundResolution {
         // Baseline has no soft deadline, so this only fires when membership is
-        // already complete (the engine resolves on full arrival). Require all.
+        // already complete (the engine resolves on full arrival). Require all,
+        // and never evict or sideline.
         if arrived.len() >= m.len() && !m.is_empty() {
             RoundResolution::Resolve {
                 participants: arrived.to_vec(),
+                evict: Vec::new(),
             }
         } else {
             RoundResolution::Wait
@@ -109,7 +113,6 @@ mod tests {
         let mut p = BaselinePolicy::new();
         let plan = p.on_barrier_open(&membership(3), Time(0));
         assert_eq!(plan.deadline, None);
-        assert_eq!(plan.quorum, 1.0);
     }
 
     #[test]
@@ -129,7 +132,10 @@ mod tests {
         let all = vec![WorkerId(0), WorkerId(1), WorkerId(2)];
         assert_eq!(
             p.on_deadline(&all, &m),
-            RoundResolution::Resolve { participants: all }
+            RoundResolution::Resolve {
+                participants: all,
+                evict: Vec::new(),
+            }
         );
     }
 }
