@@ -196,6 +196,11 @@ impl Simulator {
     /// fetch latency to `joiner_stall_time`, mark it in the trace, and schedule the
     /// fetch to complete that much later.
     fn on_join_fetch_start(&mut self, id: WorkerId) {
+        // A worker crashed or removed (via an inject) before its join time can never
+        // join — don't charge a fetch or emit a fetch event for it.
+        if !self.workers.get(&id).is_some_and(|w| w.is_alive()) {
+            return;
+        }
         let dur = self.network.transfer_duration(self.scenario.state_bytes);
         self.metrics.joiner_stall_time += dur.0;
         self.emit(Event::JoinFetchStarted { at: self.clock, id });
@@ -737,6 +742,34 @@ mod tests {
             .expect("WorkerJoined for w3");
         assert_eq!(started, 3000);
         assert_eq!(joined - started, 110);
+    }
+
+    #[test]
+    fn late_joiner_crashed_before_join_does_not_fetch() {
+        use crate::policy::BaselinePolicy;
+        let mut sc = late_joiner_scenario();
+        // Crash worker 3 before its join time (3000) — it can never join.
+        sc.injects.push(Inject::Crash {
+            id: WorkerId(3),
+            at: Time(1000),
+        });
+        let mut sim = Simulator::new(sc);
+        let mut policy = BaselinePolicy::new();
+        sim.run(&mut policy);
+        assert_eq!(
+            sim.metrics().joiner_stall_time,
+            0,
+            "a crashed pre-join worker must not fetch"
+        );
+        let started = sim
+            .trace()
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::JoinFetchStarted { id, .. } if *id == WorkerId(3)));
+        assert!(
+            !started,
+            "no JoinFetchStarted for a crashed pre-join worker"
+        );
     }
 
     #[test]
