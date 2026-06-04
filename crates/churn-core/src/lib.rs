@@ -27,3 +27,6 @@ pub use event::Event;
 
 pub mod trace;
 pub use trace::Trace;
+
+pub mod policy;
+pub use policy::{Action, BarrierPlan, BaselinePolicy, Policy, RoundResolution};
