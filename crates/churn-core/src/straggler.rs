@@ -88,7 +88,11 @@ impl StragglerPolicy {
         let med = Self::median(&flat);
         let devs: Vec<u64> = flat.iter().map(|&x| x.abs_diff(med)).collect();
         let mad = Self::median(&devs);
-        let off = med.saturating_add((self.cfg.k * mad as f64) as u64);
+        // Round to the nearest µs (not truncate). `k.max(0.0)` clamps a negative or
+        // NaN `k` to 0 (f64::max returns the non-NaN operand), so an invalid config
+        // simply disables the MAD widening rather than behaving surprisingly.
+        let widening = (self.cfg.k.max(0.0) * mad as f64).round() as u64;
+        let off = med.saturating_add(widening);
         Some(off.max(self.cfg.min_deadline))
     }
 }
@@ -130,9 +134,11 @@ impl Policy for StragglerPolicy {
         }
         // Graduated response over the (sorted) membership: timely arrivals reset
         // their counter; the rest are sidelined, and evicted once they reach M.
+        // A BTreeSet gives O(log n) arrival lookups (no HashSet → determinism-clean).
+        let arrived_set: std::collections::BTreeSet<WorkerId> = arrived.iter().copied().collect();
         let mut evict = Vec::new();
         for id in m.ids() {
-            if arrived.contains(id) {
+            if arrived_set.contains(id) {
                 self.consecutive_sidelines.remove(id);
             } else {
                 let c = self.consecutive_sidelines.entry(*id).or_insert(0);
