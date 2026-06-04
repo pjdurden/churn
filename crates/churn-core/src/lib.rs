@@ -18,3 +18,6 @@ pub use worker::{Worker, WorkerState};
 
 pub mod membership;
 pub use membership::Membership;
+
+pub mod network;
+pub use network::Network;
