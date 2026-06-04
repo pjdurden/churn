@@ -1,0 +1,21 @@
+{
+  "seed": 42,
+  "workers": [
+    {"id": 0, "join_at": 0, "inner_step_mean": 1000, "inner_step_jitter": 0},
+    {"id": 1, "join_at": 0, "inner_step_mean": 1000, "inner_step_jitter": 0},
+    {"id": 2, "join_at": 0, "inner_step_mean": 1000, "inner_step_jitter": 0},
+    {"id": 3, "join_at": 0, "inner_step_mean": 1000, "inner_step_jitter": 0}
+  ],
+  "injects": [
+    {"op": "Slow", "id": 3, "at": 0, "factor": 10},
+    {"op": "Restore", "id": 3, "at": 14000}
+  ],
+  "inner_steps": 2,
+  "target_outer_steps": 6,
+  "horizon": 5000000,
+  "heartbeat_period": 1000,
+  "heartbeat_miss_threshold": 5,
+  "base_latency": 100,
+  "bandwidth_bpus": 10,
+  "state_bytes": 100
+}
