@@ -42,6 +42,9 @@ pub struct Simulator {
     /// True once the current round has resolved, so a late `BarrierDeadline` op (or
     /// any other re-entry) cannot resolve the same round twice. Reset each round.
     barrier_resolved: bool,
+    /// Late joiners whose fetch has completed, waiting to be admitted at the next
+    /// outer-step boundary (DiLoCo: enter the outer step, don't stall the swarm).
+    pending_joins: Vec<WorkerId>,
 }
 
 impl Simulator {
@@ -62,6 +65,7 @@ impl Simulator {
             scenario,
             current_round: 0,
             barrier_resolved: false,
+            pending_joins: Vec::new(),
             inner_progress: BTreeMap::new(),
             arrived: Vec::new(),
             round_started_at: Time::ZERO,
@@ -199,10 +203,30 @@ impl Simulator {
             .schedule(self.clock.saturating_add(dur.0), Op::JoinFetchComplete { id });
     }
 
-    /// Handle a finished state fetch: activate the worker, add to membership,
-    /// and kick off its inner steps for the current round.
+    /// A worker's shared-state fetch finished. The initial cohort (clock 0, no round
+    /// in flight) is admitted immediately; a late joiner is held pending and admitted
+    /// at the next outer-step boundary so membership never changes mid-round.
     fn on_join_fetch_complete(&mut self, id: WorkerId, policy: &mut dyn Policy) {
         let _ = policy; // baseline ignores joins; kept for symmetry with phase 2
+        let Some(w) = self.workers.get(&id) else {
+            return;
+        };
+        if !w.is_alive() {
+            return;
+        }
+        self.emit(Event::WorkerJoined { at: self.clock, id });
+        if self.clock == Time::ZERO {
+            self.admit_worker(id);
+        } else {
+            self.pending_joins.push(id);
+        }
+    }
+
+    /// Bring a worker into the active membership for the current round: activate,
+    /// refresh its heartbeat, insert into membership, schedule its heartbeat tick and
+    /// first inner step, and emit `WorkerActivated`. (`WorkerJoined` is emitted by the
+    /// caller when the fetch completes.)
+    fn admit_worker(&mut self, id: WorkerId) {
         let Some(w) = self.workers.get_mut(&id) else {
             return;
         };
@@ -214,7 +238,6 @@ impl Simulator {
         self.membership.insert(id);
         let hb_at = self.clock.saturating_add(self.scenario.heartbeat_period);
         self.queue.schedule(hb_at, Op::HeartbeatTick { id });
-        self.emit(Event::WorkerJoined { at: self.clock, id });
         self.emit(Event::WorkerActivated { at: self.clock, id });
         self.inner_progress.entry(id).or_insert(0);
         if self.round_started_at == Time::ZERO {
@@ -390,6 +413,12 @@ impl Simulator {
         let ids: Vec<WorkerId> = self.membership.ids().to_vec();
         for id in ids {
             self.schedule_inner_step(id);
+        }
+        // Admit joiners whose fetch completed during the round that just finished —
+        // they enter here, at the outer-step boundary, in fetch-completion order.
+        let pending: Vec<WorkerId> = std::mem::take(&mut self.pending_joins);
+        for id in pending {
+            self.admit_worker(id);
         }
     }
 
@@ -686,6 +715,38 @@ mod tests {
             .expect("WorkerJoined for w3");
         assert_eq!(started, 3000);
         assert_eq!(joined - started, 110);
+    }
+
+    #[test]
+    fn late_joiner_enters_at_outer_step_boundary() {
+        use crate::policy::BaselinePolicy;
+        let mut sim = Simulator::new(late_joiner_scenario());
+        let mut policy = BaselinePolicy::new();
+        sim.run(&mut policy);
+        // w3's fetch completes mid-round-1, so it enters only at the round-1→2
+        // boundary: it must appear in resolutions of round >= 2, never round 0 or 1.
+        let mut w3_rounds: Vec<u64> = sim
+            .trace()
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                Event::OuterStepResolved { round, participants, .. }
+                    if participants.contains(&WorkerId(3)) =>
+                {
+                    Some(*round)
+                }
+                _ => None,
+            })
+            .collect();
+        w3_rounds.sort_unstable();
+        assert!(!w3_rounds.is_empty(), "w3 should participate in at least one round");
+        assert!(w3_rounds.iter().all(|&r| r >= 2), "w3 entered too early: {w3_rounds:?}");
+        let activated = sim
+            .trace()
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::WorkerActivated { id, .. } if *id == WorkerId(3)));
+        assert!(activated, "w3 should be activated at the boundary");
     }
 
     #[test]
