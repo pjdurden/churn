@@ -21,3 +21,6 @@ pub use membership::Membership;
 
 pub mod network;
 pub use network::Network;
+
+pub mod event;
+pub use event::Event;
