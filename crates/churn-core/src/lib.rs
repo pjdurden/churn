@@ -30,3 +30,6 @@ pub use trace::Trace;
 
 pub mod policy;
 pub use policy::{Action, BarrierPlan, BaselinePolicy, Policy, RoundResolution};
+
+pub mod scenario;
+pub use scenario::{Inject, Scenario, WorkerSpec};
