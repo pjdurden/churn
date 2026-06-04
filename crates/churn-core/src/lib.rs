@@ -45,3 +45,6 @@ pub use sim::Simulator;
 
 pub mod straggler;
 pub use straggler::{StragglerConfig, StragglerPolicy};
+
+pub mod ab;
+pub use ab::{ab_compare, AbResult};
