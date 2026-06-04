@@ -25,6 +25,8 @@ pub struct Worker {
     pub state: WorkerState,
     /// Mean inner-step duration (microseconds).
     pub inner_step_mean: u64,
+    /// Original mean before any slowdown, so `restore` is exact.
+    pub base_inner_step_mean: u64,
     /// Uniform jitter (± microseconds) around the mean.
     pub inner_step_jitter: u64,
     /// Logical time of the last heartbeat this worker emitted.
@@ -37,6 +39,7 @@ impl Worker {
             id,
             state: WorkerState::Joining,
             inner_step_mean,
+            base_inner_step_mean: inner_step_mean,
             inner_step_jitter,
             last_heartbeat: Time::ZERO,
         }
@@ -61,11 +64,19 @@ impl Worker {
         }
     }
 
-    /// Apply a slowdown by multiplying the mean inner-step duration.
+    /// Apply a slowdown by setting the mean to `factor ×` the base mean.
     pub fn make_slow(&mut self, factor: u32) {
-        self.inner_step_mean = self.inner_step_mean.saturating_mul(factor as u64);
+        self.inner_step_mean = self.base_inner_step_mean.saturating_mul(factor as u64);
         if self.is_alive() {
             self.state = WorkerState::Slow;
+        }
+    }
+
+    /// Undo a slowdown: restore the base mean and return a `Slow` worker to `Active`.
+    pub fn restore(&mut self) {
+        self.inner_step_mean = self.base_inner_step_mean;
+        if self.state == WorkerState::Slow {
+            self.state = WorkerState::Active;
         }
     }
 
@@ -117,5 +128,17 @@ mod tests {
         w.crash();
         assert!(!w.is_alive());
         assert!(!w.is_participating());
+    }
+
+    #[test]
+    fn restore_undoes_make_slow() {
+        let mut w = w();
+        w.activate();
+        w.make_slow(5);
+        assert_eq!(w.inner_step_mean, 5000);
+        assert_eq!(w.state, WorkerState::Slow);
+        w.restore();
+        assert_eq!(w.inner_step_mean, 1000);
+        assert_eq!(w.state, WorkerState::Active);
     }
 }

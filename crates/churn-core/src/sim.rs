@@ -135,6 +135,12 @@ impl Simulator {
                 self.network.clear_partition();
                 self.emit(Event::PartitionCleared { at: self.clock });
             }
+            Inject::Restore { id, .. } => {
+                if let Some(w) = self.workers.get_mut(&id) {
+                    w.restore();
+                }
+                self.emit(Event::WorkerRestored { at: self.clock, id });
+            }
         }
     }
 
