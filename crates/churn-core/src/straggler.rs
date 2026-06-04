@@ -13,7 +13,7 @@ use crate::policy::{Action, BarrierPlan, Policy, RoundResolution};
 use crate::time::Time;
 
 /// Tunables. Scenarios stay policy-agnostic; the harness picks the config.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StragglerConfig {
     /// MAD multiplier in the deadline estimate (`median + k·MAD`).
     pub k: f64,
@@ -263,5 +263,17 @@ mod tests {
         assert_eq!(p.consecutive_sidelines.get(&WorkerId(3)), Some(&1));
         p.on_deadline(&all, &m(4)); // w3 timely -> counter cleared
         assert_eq!(p.consecutive_sidelines.get(&WorkerId(3)), None);
+    }
+
+    #[test]
+    fn config_round_trips_through_json() {
+        let cfg = StragglerConfig { k: 2.5, quorum: 0.8, max_sidelines: 4, history: 6, min_deadline: 2 };
+        let json = serde_json::to_string(&cfg).unwrap();
+        let back: StragglerConfig = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.k, 2.5);
+        assert_eq!(back.quorum, 0.8);
+        assert_eq!(back.max_sidelines, 4);
+        assert_eq!(back.history, 6);
+        assert_eq!(back.min_deadline, 2);
     }
 }
