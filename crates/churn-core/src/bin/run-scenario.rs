@@ -28,8 +28,7 @@ fn main() -> ExitCode {
     let mut policy = BaselinePolicy::new();
     sim.run(&mut policy);
     print!("{}", sim.trace().to_jsonl());
-    let metrics_json = serde_json::to_string_pretty(sim.metrics())
-        .expect("metrics serialize");
+    let metrics_json = serde_json::to_string_pretty(sim.metrics()).expect("metrics serialize");
     eprintln!("{metrics_json}");
     ExitCode::SUCCESS
 }

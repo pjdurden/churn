@@ -44,7 +44,10 @@ impl Worker {
 
     /// True while the worker emits heartbeats and makes progress.
     pub fn is_alive(&self) -> bool {
-        matches!(self.state, WorkerState::Active | WorkerState::Slow | WorkerState::Joining)
+        matches!(
+            self.state,
+            WorkerState::Active | WorkerState::Slow | WorkerState::Joining
+        )
     }
 
     /// True if the worker counts toward the current participant set.

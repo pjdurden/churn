@@ -10,7 +10,9 @@ pub struct Membership {
 
 impl Membership {
     pub fn new() -> Self {
-        Membership { members: Vec::new() }
+        Membership {
+            members: Vec::new(),
+        }
     }
 
     /// Add a participant. No-op if already present. Keeps the set sorted.
