@@ -247,8 +247,14 @@ impl Simulator {
             id,
             round: self.current_round,
         });
+        // Phase 1: BaselinePolicy always returns Action::None here. The Evict/
+        // Sideline actions on arrival are a Phase-2 (StragglerPolicy) seam — wiring
+        // them into the engine is deferred with the rest of the straggler policy.
         let _ = policy.on_member_arrived(id, self.clock);
-        // Baseline resolves when every current participant has arrived.
+        // Baseline resolves when every current participant has arrived. A soft
+        // quorum cutoff (BarrierPlan.quorum) is enforced by the policy itself at the
+        // deadline via on_deadline -> RoundResolution, not by the engine here; for
+        // the no-deadline baseline that reduces to "wait for everyone".
         let participants = self.membership.len();
         if self.arrived.len() >= participants && participants > 0 {
             self.resolve_round(policy);
@@ -326,7 +332,13 @@ impl Simulator {
                 Op::HeartbeatTick { id } => self.on_heartbeat_tick(id, policy),
             }
         }
-        self.metrics.wall_clock = self.clock;
+        // On the target-reached path, `wall_clock` already holds the time the
+        // target outer step's collective completed (set in `on_collective_complete`);
+        // do not clobber it with the clock of the next popped event. Only set it
+        // here when the target was never met (horizon hit, or the queue drained).
+        if self.metrics.outer_steps_completed < self.scenario.target_outer_steps {
+            self.metrics.wall_clock = self.clock;
+        }
     }
 
     /// Baseline has no soft deadline, so a deadline op should not normally fire;
@@ -475,6 +487,11 @@ mod tests {
         let mut policy = BaselinePolicy::new();
         sim.run(&mut policy);
         assert_eq!(sim.metrics().outer_steps_completed, 1);
+        // wall_clock is the time the target outer step's collective COMPLETED, not
+        // the clock of whatever event was popped next. Both workers (mean 1000, 2
+        // inner steps) arrive at the barrier at t=2000; the n=2 collective adds
+        // depth-1 latency (100) + bandwidth (100/10=10) = 110, completing at 2110.
+        assert_eq!(sim.metrics().wall_clock, Time(2110));
         // The last event of round 0 must be its resolution with both members.
         let resolved = sim.trace().events().iter().any(|e| {
             matches!(e,
