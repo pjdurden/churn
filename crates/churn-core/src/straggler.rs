@@ -86,7 +86,7 @@ impl StragglerPolicy {
         let med = Self::median(&flat);
         let devs: Vec<u64> = flat
             .iter()
-            .map(|&x| if x >= med { x - med } else { med - x })
+            .map(|&x| x.abs_diff(med))
             .collect();
         let mad = Self::median(&devs);
         let off = med.saturating_add((self.cfg.k * mad as f64) as u64);
@@ -116,9 +116,38 @@ impl Policy for StragglerPolicy {
         Action::Evict(id)
     }
 
-    fn on_deadline(&mut self, _arrived: &[WorkerId], _m: &Membership) -> RoundResolution {
-        // Implemented in Task 7.
-        RoundResolution::Wait
+    fn on_deadline(&mut self, arrived: &[WorkerId], m: &Membership) -> RoundResolution {
+        let need = m.quorum_size(self.cfg.quorum);
+        if m.is_empty() || arrived.len() < need {
+            // Not enough yet — keep waiting and keep accumulating arrivals; fold the
+            // offsets into history only when the round actually resolves.
+            return RoundResolution::Wait;
+        }
+        // Resolving: fold this round's offsets into the rolling history.
+        self.offset_history
+            .push_back(std::mem::take(&mut self.round_offsets));
+        while self.offset_history.len() > self.cfg.history {
+            self.offset_history.pop_front();
+        }
+        // Graduated response over the (sorted) membership: timely arrivals reset
+        // their counter; the rest are sidelined, and evicted once they reach M.
+        let mut evict = Vec::new();
+        for id in m.ids() {
+            if arrived.contains(id) {
+                self.consecutive_sidelines.remove(id);
+            } else {
+                let c = self.consecutive_sidelines.entry(*id).or_insert(0);
+                *c += 1;
+                if *c >= self.cfg.max_sidelines {
+                    evict.push(*id);
+                    self.consecutive_sidelines.remove(id);
+                }
+            }
+        }
+        RoundResolution::Resolve {
+            participants: arrived.to_vec(),
+            evict,
+        }
     }
 }
 
@@ -172,5 +201,59 @@ mod tests {
         // all-equal offsets -> median = v, MAD = 0 -> off = v, floored to 50
         p.offset_history.push_back(vec![0, 0, 0]);
         assert_eq!(p.deadline_offset(), Some(50));
+    }
+
+    #[test]
+    fn below_quorum_waits() {
+        let mut p = StragglerPolicy::new(StragglerConfig::default());
+        // 4 members, quorum 0.75 -> need ceil(3.0) = 3; only 2 arrived
+        let r = p.on_deadline(&[WorkerId(0), WorkerId(1)], &m(4));
+        assert_eq!(r, RoundResolution::Wait);
+    }
+
+    #[test]
+    fn quorum_resolves_and_sidelines_the_absent() {
+        let mut p = StragglerPolicy::new(StragglerConfig::default());
+        // 4 members, 3 arrived -> resolve with those 3, no eviction (first sideline)
+        let arrived = vec![WorkerId(0), WorkerId(1), WorkerId(2)];
+        let r = p.on_deadline(&arrived, &m(4));
+        assert_eq!(
+            r,
+            RoundResolution::Resolve { participants: arrived, evict: Vec::new() }
+        );
+        assert_eq!(p.consecutive_sidelines.get(&WorkerId(3)), Some(&1));
+    }
+
+    #[test]
+    fn graduated_eviction_after_max_sidelines() {
+        let mut p = StragglerPolicy::new(StragglerConfig {
+            max_sidelines: 3,
+            ..StragglerConfig::default()
+        });
+        let arrived = vec![WorkerId(0), WorkerId(1), WorkerId(2)];
+        // sideline w3 three times: rounds 1 & 2 sideline, round 3 evicts
+        let r1 = p.on_deadline(&arrived, &m(4));
+        assert!(matches!(r1, RoundResolution::Resolve { ref evict, .. } if evict.is_empty()));
+        let r2 = p.on_deadline(&arrived, &m(4));
+        assert!(matches!(r2, RoundResolution::Resolve { ref evict, .. } if evict.is_empty()));
+        let r3 = p.on_deadline(&arrived, &m(4));
+        assert_eq!(
+            r3,
+            RoundResolution::Resolve {
+                participants: arrived,
+                evict: vec![WorkerId(3)],
+            }
+        );
+    }
+
+    #[test]
+    fn timely_arrival_resets_the_sideline_counter() {
+        let mut p = StragglerPolicy::new(StragglerConfig::default());
+        let three = vec![WorkerId(0), WorkerId(1), WorkerId(2)];
+        let all = vec![WorkerId(0), WorkerId(1), WorkerId(2), WorkerId(3)];
+        p.on_deadline(&three, &m(4)); // w3 sidelined -> count 1
+        assert_eq!(p.consecutive_sidelines.get(&WorkerId(3)), Some(&1));
+        p.on_deadline(&all, &m(4)); // w3 timely -> counter cleared
+        assert_eq!(p.consecutive_sidelines.get(&WorkerId(3)), None);
     }
 }
