@@ -7,7 +7,9 @@
 //! and print a baseline-vs-straggler-vs-delta metrics summary on stderr (the
 //! StragglerPolicy trace still goes to stdout).
 
-use churn_core::{ab_compare, BaselinePolicy, Scenario, Simulator, StragglerConfig, StragglerPolicy};
+use churn_core::{
+    ab_compare, BaselinePolicy, Scenario, Simulator, StragglerConfig, StragglerPolicy,
+};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {

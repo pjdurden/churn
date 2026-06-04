@@ -108,7 +108,13 @@ mod tests {
     fn restore_inject_parses() {
         let j = r#"{"op":"Restore","id":3,"at":14000}"#;
         let inj: Inject = serde_json::from_str(j).unwrap();
-        assert_eq!(inj, Inject::Restore { id: WorkerId(3), at: Time(14000) });
+        assert_eq!(
+            inj,
+            Inject::Restore {
+                id: WorkerId(3),
+                at: Time(14000)
+            }
+        );
         assert_eq!(inj.at(), Time(14000));
     }
 
