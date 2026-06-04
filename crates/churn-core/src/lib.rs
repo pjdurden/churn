@@ -15,3 +15,6 @@ pub use ids::WorkerId;
 
 pub mod worker;
 pub use worker::{Worker, WorkerState};
+
+pub mod membership;
+pub use membership::Membership;
