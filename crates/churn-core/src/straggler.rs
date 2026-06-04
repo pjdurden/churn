@@ -72,7 +72,9 @@ impl StragglerPolicy {
         if n % 2 == 1 {
             v[n / 2]
         } else {
-            (v[n / 2 - 1] + v[n / 2]) / 2
+            // saturating: offsets are bounded microseconds in practice, but this
+            // keeps the median arithmetic correct even on pathological inputs.
+            (v[n / 2 - 1].saturating_add(v[n / 2])) / 2
         }
     }
 
