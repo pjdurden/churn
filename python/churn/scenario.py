@@ -148,4 +148,4 @@ class Scenario:
 
     @classmethod
     def from_file(cls, path) -> "Scenario":
-        return cls.from_dict(json.loads(Path(path).read_text()))
+        return cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
