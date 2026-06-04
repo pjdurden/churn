@@ -3,3 +3,6 @@
 //! a [`Policy`] owns only the round decisions. Same seed + scenario ⇒ identical trace.
 
 // Modules are added task-by-task; see docs/superpowers/plans for the build order.
+
+pub mod time;
+pub use time::Time;
