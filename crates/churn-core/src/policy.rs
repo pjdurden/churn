@@ -30,9 +30,14 @@ pub enum Action {
 /// How the round resolves when the deadline fires.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoundResolution {
-    /// Resolve the outer step with exactly these participants.
-    Resolve { participants: Vec<WorkerId> },
-    /// Keep waiting (no quorum yet).
+    /// Resolve the outer step with exactly `participants`; evict each id in
+    /// `evict` (persistently-slow nodes). The engine derives the sidelined set as
+    /// `membership − participants − evict` and emits `WorkerSidelined` for them.
+    Resolve {
+        participants: Vec<WorkerId>,
+        evict: Vec<WorkerId>,
+    },
+    /// Keep waiting (quorum not yet met).
     Wait,
 }
 
@@ -78,10 +83,12 @@ impl Policy for BaselinePolicy {
 
     fn on_deadline(&mut self, arrived: &[WorkerId], m: &Membership) -> RoundResolution {
         // Baseline has no soft deadline, so this only fires when membership is
-        // already complete (the engine resolves on full arrival). Require all.
+        // already complete (the engine resolves on full arrival). Require all,
+        // and never evict or sideline.
         if arrived.len() >= m.len() && !m.is_empty() {
             RoundResolution::Resolve {
                 participants: arrived.to_vec(),
+                evict: Vec::new(),
             }
         } else {
             RoundResolution::Wait
@@ -125,7 +132,10 @@ mod tests {
         let all = vec![WorkerId(0), WorkerId(1), WorkerId(2)];
         assert_eq!(
             p.on_deadline(&all, &m),
-            RoundResolution::Resolve { participants: all }
+            RoundResolution::Resolve {
+                participants: all,
+                evict: Vec::new(),
+            }
         );
     }
 }
