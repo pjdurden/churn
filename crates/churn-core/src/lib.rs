@@ -42,3 +42,6 @@ pub use queue::{EventQueue, Op};
 
 pub mod sim;
 pub use sim::Simulator;
+
+pub mod straggler;
+pub use straggler::{StragglerConfig, StragglerPolicy};
