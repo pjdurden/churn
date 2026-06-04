@@ -24,3 +24,6 @@ pub use network::Network;
 
 pub mod event;
 pub use event::Event;
+
+pub mod trace;
+pub use trace::Trace;
