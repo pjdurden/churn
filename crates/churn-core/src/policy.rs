@@ -65,7 +65,10 @@ impl BaselinePolicy {
 
 impl Policy for BaselinePolicy {
     fn on_barrier_open(&mut self, _m: &Membership, _clock: Time) -> BarrierPlan {
-        BarrierPlan { deadline: None, quorum: 1.0 }
+        BarrierPlan {
+            deadline: None,
+            quorum: 1.0,
+        }
     }
 
     fn on_member_arrived(&mut self, _id: WorkerId, _clock: Time) -> Action {
@@ -80,7 +83,9 @@ impl Policy for BaselinePolicy {
         // Baseline has no soft deadline, so this only fires when membership is
         // already complete (the engine resolves on full arrival). Require all.
         if arrived.len() >= m.len() && !m.is_empty() {
-            RoundResolution::Resolve { participants: arrived.to_vec() }
+            RoundResolution::Resolve {
+                participants: arrived.to_vec(),
+            }
         } else {
             RoundResolution::Wait
         }

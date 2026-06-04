@@ -19,11 +19,26 @@ pub struct WorkerSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op")]
 pub enum Inject {
-    Crash { id: WorkerId, at: Time },
-    Leave { id: WorkerId, at: Time },
-    Slow { id: WorkerId, at: Time, factor: u32 },
-    Partition { at: Time, groups: Vec<Vec<WorkerId>> },
-    ClearPartition { at: Time },
+    Crash {
+        id: WorkerId,
+        at: Time,
+    },
+    Leave {
+        id: WorkerId,
+        at: Time,
+    },
+    Slow {
+        id: WorkerId,
+        at: Time,
+        factor: u32,
+    },
+    Partition {
+        at: Time,
+        groups: Vec<Vec<WorkerId>>,
+    },
+    ClearPartition {
+        at: Time,
+    },
 }
 
 impl Inject {
@@ -71,7 +86,14 @@ mod tests {
 
     #[test]
     fn inject_at_returns_time() {
-        assert_eq!(Inject::Crash { id: WorkerId(1), at: Time(50) }.at(), Time(50));
+        assert_eq!(
+            Inject::Crash {
+                id: WorkerId(1),
+                at: Time(50)
+            }
+            .at(),
+            Time(50)
+        );
     }
 
     #[test]
@@ -94,7 +116,13 @@ mod tests {
         let s = Scenario::from_json(json).unwrap();
         assert_eq!(s.seed, 7);
         assert_eq!(s.workers.len(), 1);
-        assert_eq!(s.injects[0], Inject::Crash { id: WorkerId(0), at: Time(5000) });
+        assert_eq!(
+            s.injects[0],
+            Inject::Crash {
+                id: WorkerId(0),
+                at: Time(5000)
+            }
+        );
         assert_eq!(s.inner_steps, 4);
     }
 }

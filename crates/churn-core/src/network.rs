@@ -50,7 +50,11 @@ impl Network {
     /// Duration of an all-reduce-style collective over `n` participants moving
     /// `bytes` of payload: a `log2(n)`-depth latency term plus a bandwidth term.
     pub fn collective_duration(&self, n: usize, bytes: u64) -> Time {
-        let depth = if n <= 1 { 0 } else { (usize::BITS - (n - 1).leading_zeros()) as u64 };
+        let depth = if n <= 1 {
+            0
+        } else {
+            (usize::BITS - (n - 1).leading_zeros()) as u64
+        };
         let latency_term = self.base_latency.saturating_mul(depth.max(1));
         let bw_term = bytes / self.bandwidth_bpus;
         Time(latency_term.saturating_add(bw_term))
@@ -58,7 +62,10 @@ impl Network {
 
     /// Duration for a joiner to fetch `bytes` of shared state from one peer.
     pub fn transfer_duration(&self, bytes: u64) -> Time {
-        Time(self.base_latency.saturating_add(bytes / self.bandwidth_bpus))
+        Time(
+            self.base_latency
+                .saturating_add(bytes / self.bandwidth_bpus),
+        )
     }
 }
 

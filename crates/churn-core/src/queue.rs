@@ -55,7 +55,10 @@ pub struct EventQueue {
 
 impl EventQueue {
     pub fn new() -> Self {
-        EventQueue { heap: BinaryHeap::new(), next_seq: 0 }
+        EventQueue {
+            heap: BinaryHeap::new(),
+            next_seq: 0,
+        }
     }
 
     /// Schedule `op` to run at `time`. Insertion order is recorded so equal-time
@@ -93,9 +96,27 @@ mod tests {
     #[test]
     fn ties_break_by_insertion_order() {
         let mut q = EventQueue::new();
-        q.schedule(Time(10), Op::InnerStepComplete { id: WorkerId(0), round: 0 });
-        q.schedule(Time(10), Op::InnerStepComplete { id: WorkerId(1), round: 0 });
-        q.schedule(Time(10), Op::InnerStepComplete { id: WorkerId(2), round: 0 });
+        q.schedule(
+            Time(10),
+            Op::InnerStepComplete {
+                id: WorkerId(0),
+                round: 0,
+            },
+        );
+        q.schedule(
+            Time(10),
+            Op::InnerStepComplete {
+                id: WorkerId(1),
+                round: 0,
+            },
+        );
+        q.schedule(
+            Time(10),
+            Op::InnerStepComplete {
+                id: WorkerId(2),
+                round: 0,
+            },
+        );
         let ids: Vec<WorkerId> = std::iter::from_fn(|| {
             q.pop().map(|(_, op)| match op {
                 Op::InnerStepComplete { id, .. } => id,
