@@ -290,6 +290,10 @@ impl Simulator {
         if self.barrier_resolved {
             return;
         }
+        // Drop any arrivals that are no longer members (a graceful `Leave`, or an
+        // eviction while the barrier was open) so the policy never sees a phantom
+        // arrival in its quorum math or resolves with a non-member participant.
+        self.arrived.retain(|a| self.membership.contains(*a));
         let (participants, evict) = match policy.on_deadline(&self.arrived, &self.membership) {
             crate::policy::RoundResolution::Resolve {
                 participants,
