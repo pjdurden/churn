@@ -28,6 +28,17 @@ pub struct Simulator {
     trace: Trace,
     metrics: Metrics,
     scenario: Scenario,
+    // --- round state (Task 14) ---
+    /// The outer-step round currently being computed.
+    current_round: u64,
+    /// Inner steps each worker has completed in `current_round`.
+    inner_progress: BTreeMap<WorkerId, u32>,
+    /// Workers that have reached the open barrier, in arrival order.
+    arrived: Vec<WorkerId>,
+    /// Time the current round's first inner step started (for stall accounting).
+    round_started_at: Time,
+    /// Time the barrier opened (first arrival), if it has.
+    barrier_opened_at: Option<Time>,
 }
 
 impl Simulator {
@@ -46,6 +57,11 @@ impl Simulator {
             trace: Trace::new(),
             metrics: Metrics::new(),
             scenario,
+            current_round: 0,
+            inner_progress: BTreeMap::new(),
+            arrived: Vec::new(),
+            round_started_at: Time::ZERO,
+            barrier_opened_at: None,
         };
         sim.seed_workers();
         sim.schedule_injects();
@@ -114,6 +130,171 @@ impl Simulator {
     pub fn metrics(&self) -> &Metrics {
         &self.metrics
     }
+
+    /// Schedule the next inner step for a worker if it is participating and has
+    /// inner steps left this round.
+    fn schedule_inner_step(&mut self, id: WorkerId) {
+        let Some(w) = self.workers.get(&id) else { return };
+        if !w.is_participating() {
+            return;
+        }
+        let done = *self.inner_progress.get(&id).unwrap_or(&0);
+        if done >= self.scenario.inner_steps {
+            return;
+        }
+        let mean = w.inner_step_mean;
+        let jitter = w.inner_step_jitter;
+        let dur = self.rng.duration(mean, jitter);
+        self.metrics.compute_busy_time += dur;
+        let at = self.clock.saturating_add(dur);
+        self.queue
+            .schedule(at, Op::InnerStepComplete { id, round: self.current_round });
+    }
+
+    /// Handle a finished state fetch: activate the worker, add to membership,
+    /// and kick off its inner steps for the current round.
+    fn on_join_fetch_complete(&mut self, id: WorkerId, policy: &mut dyn Policy) {
+        let _ = policy; // baseline ignores joins; kept for symmetry with phase 2
+        let Some(w) = self.workers.get_mut(&id) else { return };
+        if !w.is_alive() {
+            return;
+        }
+        w.activate();
+        w.last_heartbeat = self.clock;
+        self.membership.insert(id);
+        self.emit(Event::WorkerJoined { at: self.clock, id });
+        self.emit(Event::WorkerActivated { at: self.clock, id });
+        self.inner_progress.entry(id).or_insert(0);
+        if self.round_started_at == Time::ZERO {
+            self.round_started_at = self.clock;
+        }
+        self.schedule_inner_step(id);
+    }
+
+    /// Handle a finished inner step: record progress; if this worker has finished
+    /// all `H` inner steps it arrives at the barrier, else schedule the next step.
+    fn on_inner_step_complete(&mut self, id: WorkerId, round: u64, policy: &mut dyn Policy) {
+        if round != self.current_round {
+            return; // stale event from a prior round
+        }
+        let Some(w) = self.workers.get(&id) else { return };
+        if !w.is_participating() {
+            return;
+        }
+        let step = {
+            let p = self.inner_progress.entry(id).or_insert(0);
+            *p += 1;
+            *p
+        };
+        self.emit(Event::InnerStepDone { at: self.clock, id, round, step: step - 1 });
+        if step < self.scenario.inner_steps {
+            self.schedule_inner_step(id);
+        } else {
+            self.arrive_at_barrier(id, policy);
+        }
+    }
+
+    /// Record a barrier arrival; open the barrier on first arrival; resolve once
+    /// all current participants have arrived (baseline: full quorum).
+    fn arrive_at_barrier(&mut self, id: WorkerId, policy: &mut dyn Policy) {
+        if self.barrier_opened_at.is_none() {
+            self.barrier_opened_at = Some(self.clock);
+            let plan = policy.on_barrier_open(&self.membership, self.clock);
+            let deadline = plan.deadline;
+            self.emit(Event::BarrierOpened { at: self.clock, round: self.current_round, deadline });
+            if let Some(d) = deadline {
+                self.queue.schedule(d, Op::BarrierDeadline { round: self.current_round });
+            }
+        }
+        self.arrived.push(id);
+        self.emit(Event::MemberArrived { at: self.clock, id, round: self.current_round });
+        let _ = policy.on_member_arrived(id, self.clock);
+        // Baseline resolves when every current participant has arrived.
+        let participants = self.membership.len();
+        if self.arrived.len() >= participants && participants > 0 {
+            self.resolve_round(policy);
+        }
+    }
+
+    /// Resolve the outer step: attribute straggler stall, emit the resolution,
+    /// and schedule the modeled collective.
+    fn resolve_round(&mut self, policy: &mut dyn Policy) {
+        let resolution =
+            policy.on_deadline(&self.arrived.clone(), &self.membership);
+        let participants = match resolution {
+            crate::policy::RoundResolution::Resolve { participants } => participants,
+            crate::policy::RoundResolution::Wait => return,
+        };
+        // Straggler stall = time from barrier open to last arrival (everyone past
+        // the barrier idled waiting for the slowest).
+        if let Some(opened) = self.barrier_opened_at {
+            self.metrics.straggler_stall_time += self.clock.0.saturating_sub(opened.0);
+        }
+        self.emit(Event::OuterStepResolved {
+            at: self.clock,
+            round: self.current_round,
+            participants: participants.clone(),
+        });
+        let bytes = self.scenario.state_bytes;
+        let dur = self.network.collective_duration(participants.len(), bytes);
+        let at = self.clock.saturating_add(dur.0);
+        self.queue.schedule(at, Op::CollectiveComplete { round: self.current_round });
+    }
+
+    /// The collective finished: advance to the next round and restart inner steps.
+    fn on_collective_complete(&mut self, round: u64) {
+        if round != self.current_round {
+            return;
+        }
+        self.metrics.outer_steps_completed += 1;
+        self.metrics.wall_clock = self.clock;
+        self.current_round += 1;
+        self.arrived.clear();
+        self.barrier_opened_at = None;
+        self.round_started_at = self.clock;
+        for id in &self.inner_progress.keys().copied().collect::<Vec<_>>() {
+            self.inner_progress.insert(*id, 0);
+        }
+        let ids: Vec<WorkerId> = self.membership.ids().to_vec();
+        for id in ids {
+            self.schedule_inner_step(id);
+        }
+    }
+
+    /// Run the simulation to the target outer step count or the horizon.
+    pub fn run(&mut self, policy: &mut dyn Policy) {
+        while let Some((time, op)) = self.queue.pop() {
+            if time > self.scenario.horizon {
+                self.clock = self.scenario.horizon;
+                break;
+            }
+            self.clock = time;
+            if self.metrics.outer_steps_completed >= self.scenario.target_outer_steps {
+                break;
+            }
+            match op {
+                Op::JoinFetchComplete { id } => self.on_join_fetch_complete(id, policy),
+                Op::InnerStepComplete { id, round } => self.on_inner_step_complete(id, round, policy),
+                Op::Inject { index } => self.apply_inject(index),
+                Op::CollectiveComplete { round } => self.on_collective_complete(round),
+                Op::BarrierDeadline { round } => self.on_barrier_deadline(round, policy),
+                Op::HeartbeatTick { id } => self.on_heartbeat_tick(id, policy),
+            }
+        }
+        self.metrics.wall_clock = self.clock;
+    }
+
+    /// Baseline has no soft deadline, so a deadline op should not normally fire;
+    /// if a future policy schedules one, resolve with whoever has arrived.
+    fn on_barrier_deadline(&mut self, round: u64, policy: &mut dyn Policy) {
+        if round != self.current_round || self.barrier_opened_at.is_none() {
+            return;
+        }
+        self.resolve_round(policy);
+    }
+
+    /// Heartbeat handling is implemented in Task 15; stub keeps `run` total.
+    fn on_heartbeat_tick(&mut self, _id: WorkerId, _policy: &mut dyn Policy) {}
 }
 
 #[cfg(test)]
@@ -148,6 +329,43 @@ mod tests {
         assert_eq!(sim.workers.len(), 1);
         assert_eq!(sim.workers[&WorkerId(0)].state, WorkerState::Joining);
         assert!(sim.trace().is_empty());
+    }
+
+    fn two_worker_scenario() -> Scenario {
+        Scenario {
+            seed: 1,
+            workers: vec![
+                WorkerSpec { id: WorkerId(0), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+                WorkerSpec { id: WorkerId(1), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+            ],
+            injects: vec![],
+            inner_steps: 2,
+            target_outer_steps: 1,
+            horizon: Time(1_000_000),
+            heartbeat_period: 100_000,
+            heartbeat_miss_threshold: 3,
+            base_latency: 100,
+            bandwidth_bpus: 10,
+            state_bytes: 100,
+        }
+    }
+
+    #[test]
+    fn two_workers_resolve_one_outer_step() {
+        use crate::policy::BaselinePolicy;
+        let mut sim = Simulator::new(two_worker_scenario());
+        let mut policy = BaselinePolicy::new();
+        sim.run(&mut policy);
+        assert_eq!(sim.metrics().outer_steps_completed, 1);
+        // The last event of round 0 must be its resolution with both members.
+        let resolved = sim
+            .trace()
+            .events()
+            .iter()
+            .any(|e| matches!(e,
+                Event::OuterStepResolved { round: 0, participants, .. }
+                if participants.len() == 2));
+        assert!(resolved, "expected round 0 to resolve with both workers");
     }
 
     #[test]
