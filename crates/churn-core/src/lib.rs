@@ -33,3 +33,6 @@ pub use policy::{Action, BarrierPlan, BaselinePolicy, Policy, RoundResolution};
 
 pub mod scenario;
 pub use scenario::{Inject, Scenario, WorkerSpec};
+
+pub mod metrics;
+pub use metrics::Metrics;
