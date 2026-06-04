@@ -36,3 +36,6 @@ pub use scenario::{Inject, Scenario, WorkerSpec};
 
 pub mod metrics;
 pub use metrics::Metrics;
+
+pub mod queue;
+pub use queue::{EventQueue, Op};
