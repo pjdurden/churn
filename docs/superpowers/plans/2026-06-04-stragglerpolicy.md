@@ -1253,10 +1253,14 @@ fn straggler_sidelines_then_evicts_without_unbounded_wait() {
     let m = sim.metrics();
     assert!(m.sidelines >= 1, "expected at least one sideline");
     assert_eq!(m.evictions, 1, "expected the persistent straggler evicted once");
-    // Bounded stall: far below the ~18000µs/round a 10x straggler would impose on
-    // the baseline. Five rounds * a few µs deadline stall each stays well under this.
+    // Bounded stall: round 0 is a cold start (no deadline history yet) so it waits
+    // for the from-start straggler ≈9000µs to seed the estimate; every round after
+    // pays only a ~1µs deadline stall. That stays an order of magnitude below the
+    // baseline, which pays ≈18000µs EVERY round. (If you make the straggler emerge
+    // after round 0 instead, this drops to a few µs — but the scenario here has it
+    // slow from t=0, so accept the one cold-start round.)
     assert!(
-        m.straggler_stall_time < 5_000,
+        m.straggler_stall_time < 12_000,
         "expected bounded straggler stall, got {}",
         m.straggler_stall_time
     );
