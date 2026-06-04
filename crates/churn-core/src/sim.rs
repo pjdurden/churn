@@ -69,13 +69,20 @@ impl Simulator {
     }
 
     fn seed_workers(&mut self) {
-        for spec in &self.scenario.workers.clone() {
-            let w = Worker::new(spec.id, spec.inner_step_mean, spec.inner_step_jitter);
-            self.workers.insert(spec.id, w);
+        for i in 0..self.scenario.workers.len() {
+            // Copy the (all-Copy) scalar fields out so the immutable borrow of
+            // `self.scenario` is released before we mutate `self.workers`/`self.queue`.
+            let spec = &self.scenario.workers[i];
+            let (id, join_at, mean, jitter) = (
+                spec.id,
+                spec.join_at,
+                spec.inner_step_mean,
+                spec.inner_step_jitter,
+            );
+            self.workers.insert(id, Worker::new(id, mean, jitter));
             // Initial cohort (join_at == 0) starts a state fetch immediately;
             // later joiners are scheduled at their join time.
-            self.queue
-                .schedule(spec.join_at, Op::JoinFetchComplete { id: spec.id });
+            self.queue.schedule(join_at, Op::JoinFetchComplete { id });
         }
     }
 
@@ -264,7 +271,7 @@ impl Simulator {
     /// Resolve the outer step: attribute straggler stall, emit the resolution,
     /// and schedule the modeled collective.
     fn resolve_round(&mut self, policy: &mut dyn Policy) {
-        let resolution = policy.on_deadline(&self.arrived.clone(), &self.membership);
+        let resolution = policy.on_deadline(&self.arrived, &self.membership);
         let participants = match resolution {
             crate::policy::RoundResolution::Resolve { participants } => participants,
             crate::policy::RoundResolution::Wait => return,
@@ -374,18 +381,21 @@ impl Simulator {
                 .schedule(self.clock.saturating_add(period), Op::HeartbeatTick { id });
             return;
         }
-        // Silent but still a member: evict once the silence crosses the miss
-        // window, else keep checking on the next tick so detection is guaranteed.
+        // Silent but still a member: once the silence crosses the miss window,
+        // report it and let the policy decide. Either way keep monitoring on the
+        // next tick — if the policy evicts, that next tick simply no-ops via the
+        // membership check above; if it does NOT evict (e.g. a future policy that
+        // sidelines rather than evicts), monitoring and re-detection continue
+        // instead of stopping forever.
         let silent_for = self.clock.0.saturating_sub(last_heartbeat.0);
         if silent_for >= period.saturating_mul(threshold) {
             self.emit(Event::HeartbeatMiss { at: self.clock, id });
             if let crate::policy::Action::Evict(victim) = policy.on_heartbeat_miss(id) {
                 self.evict(victim, policy);
             }
-        } else {
-            self.queue
-                .schedule(self.clock.saturating_add(period), Op::HeartbeatTick { id });
         }
+        self.queue
+            .schedule(self.clock.saturating_add(period), Op::HeartbeatTick { id });
     }
 
     /// Remove a worker from membership and record the eviction. If a barrier is
