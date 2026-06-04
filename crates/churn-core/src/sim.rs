@@ -39,6 +39,9 @@ pub struct Simulator {
     round_started_at: Time,
     /// Time the barrier opened (first arrival), if it has.
     barrier_opened_at: Option<Time>,
+    /// True once the current round has resolved, so a late `BarrierDeadline` op (or
+    /// any other re-entry) cannot resolve the same round twice. Reset each round.
+    barrier_resolved: bool,
 }
 
 impl Simulator {
@@ -58,6 +61,7 @@ impl Simulator {
             metrics: Metrics::new(),
             scenario,
             current_round: 0,
+            barrier_resolved: false,
             inner_progress: BTreeMap::new(),
             arrived: Vec::new(),
             round_started_at: Time::ZERO,
@@ -278,10 +282,19 @@ impl Simulator {
     /// remaining non-participants, attribute straggler stall, emit the resolution,
     /// and schedule the modeled collective.
     fn resolve_round(&mut self, policy: &mut dyn Policy) {
+        // A round resolves at most once: if all members arrive before the soft
+        // deadline, the full-arrival path resolves here and the later `BarrierDeadline`
+        // op must be a no-op (it still references this round, which has not yet
+        // advanced). Guard before consulting the policy so `on_deadline` is not
+        // invoked twice for one round.
+        if self.barrier_resolved {
+            return;
+        }
         let (participants, evict) = match policy.on_deadline(&self.arrived, &self.membership) {
             crate::policy::RoundResolution::Resolve { participants, evict } => (participants, evict),
             crate::policy::RoundResolution::Wait => return,
         };
+        self.barrier_resolved = true;
         // Evict persistently-slow nodes the policy named (no barrier re-resolve —
         // we are already resolving this round).
         for id in &evict {
@@ -346,6 +359,7 @@ impl Simulator {
         self.current_round += 1;
         self.arrived.clear();
         self.barrier_opened_at = None;
+        self.barrier_resolved = false;
         self.round_started_at = self.clock;
         for id in &self.inner_progress.keys().copied().collect::<Vec<_>>() {
             self.inner_progress.insert(*id, 0);
