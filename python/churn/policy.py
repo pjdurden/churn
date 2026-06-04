@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass
@@ -31,7 +32,7 @@ class Baseline:
 
 @dataclass
 class Straggler:
-    config: StragglerConfig = None  # defaults to StragglerConfig() in __post_init__
+    config: Optional[StragglerConfig] = None  # defaults to StragglerConfig() in __post_init__
 
     def __post_init__(self):
         if self.config is None:
