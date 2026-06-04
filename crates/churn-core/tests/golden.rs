@@ -5,7 +5,7 @@
 use churn_core::ids::WorkerId;
 use churn_core::scenario::{Inject, WorkerSpec};
 use churn_core::time::Time;
-use churn_core::{BaselinePolicy, Scenario, Simulator};
+use churn_core::{BaselinePolicy, Scenario, Simulator, StragglerConfig, StragglerPolicy};
 use std::path::Path;
 
 fn run_trace(scenario: Scenario) -> String {
@@ -124,5 +124,48 @@ fn slow_node_pathology_shows_large_straggler_stall() {
         sim.metrics().straggler_stall_time > 5_000,
         "expected large straggler stall, got {}",
         sim.metrics().straggler_stall_time
+    );
+}
+
+fn run_straggler_trace(scenario: Scenario) -> String {
+    let mut sim = Simulator::new(scenario);
+    let mut policy = StragglerPolicy::new(StragglerConfig::default());
+    sim.run(&mut policy);
+    sim.trace().to_jsonl()
+}
+
+fn persistent_straggler_scenario() -> Scenario {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scenarios/persistent_straggler.json");
+    Scenario::from_json(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn golden_straggler_persistent() {
+    assert_golden(
+        "straggler_persistent.jsonl",
+        run_straggler_trace(persistent_straggler_scenario()),
+    );
+}
+
+#[test]
+fn straggler_sidelines_then_evicts_without_unbounded_wait() {
+    // Behavior assertion independent of the exact golden bytes.
+    let mut sim = Simulator::new(persistent_straggler_scenario());
+    let mut policy = StragglerPolicy::new(StragglerConfig::default());
+    sim.run(&mut policy);
+    let m = sim.metrics();
+    assert!(m.sidelines >= 1, "expected at least one sideline");
+    assert_eq!(m.evictions, 1, "expected the persistent straggler evicted once");
+    // Bounded stall: round 0 is a cold start (no deadline history yet) so it waits
+    // for the from-start straggler ≈9000µs to seed the estimate; every round after
+    // pays only a ~1µs deadline stall. That stays an order of magnitude below the
+    // baseline, which pays ≈18000µs EVERY round. (If you make the straggler emerge
+    // after round 0 instead, this drops to a few µs — but the scenario here has it
+    // slow from t=0, so accept the one cold-start round.)
+    assert!(
+        m.straggler_stall_time < 12_000,
+        "expected bounded straggler stall, got {}",
+        m.straggler_stall_time
     );
 }
