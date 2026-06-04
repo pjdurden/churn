@@ -6,3 +6,6 @@
 
 pub mod time;
 pub use time::Time;
+
+pub mod rng;
+pub use rng::DetRng;
