@@ -39,3 +39,6 @@ pub use metrics::Metrics;
 
 pub mod queue;
 pub use queue::{EventQueue, Op};
+
+pub mod sim;
+pub use sim::Simulator;
