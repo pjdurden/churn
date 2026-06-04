@@ -13,6 +13,10 @@ pub enum Event {
         at: Time,
         id: WorkerId,
     },
+    JoinFetchStarted {
+        at: Time,
+        id: WorkerId,
+    },
     WorkerActivated {
         at: Time,
         id: WorkerId,
@@ -80,6 +84,7 @@ impl Event {
     pub fn at(&self) -> Time {
         match self {
             Event::WorkerJoined { at, .. }
+            | Event::JoinFetchStarted { at, .. }
             | Event::WorkerActivated { at, .. }
             | Event::WorkerLeft { at, .. }
             | Event::WorkerCrashed { at, .. }
@@ -135,5 +140,14 @@ mod tests {
         assert!(json.contains("\"kind\":\"WorkerSidelined\""));
         assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), e);
         assert_eq!(e.at(), Time(500));
+    }
+
+    #[test]
+    fn join_fetch_started_round_trips_through_json() {
+        let e = Event::JoinFetchStarted { at: Time(3000), id: WorkerId(3) };
+        let json = serde_json::to_string(&e).unwrap();
+        assert!(json.contains("\"kind\":\"JoinFetchStarted\""));
+        assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), e);
+        assert_eq!(e.at(), Time(3000));
     }
 }
