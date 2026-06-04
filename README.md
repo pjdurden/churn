@@ -158,7 +158,9 @@ pathology that the straggler policy avoids).
   (joiner-stall) modeling; pseudo-gradient normalization-by-participant-count correctness; calibrating
   the timing/bandwidth model against small local PCCL runs.
 
-Design specs and implementation plans live under [`docs/superpowers/`](docs/superpowers/).
+See **[ROADMAP.md](ROADMAP.md)** for the mission and the phased plan (calibration + real-PCCL
+validation, rigor/sweeps, adoption, research surface). Design specs and implementation plans for
+shipped work live under [`docs/superpowers/`](docs/superpowers/).
 
 ## License
 
