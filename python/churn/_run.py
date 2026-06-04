@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Optional
 
 from . import _native
 from .policy import Baseline, StragglerConfig
@@ -24,7 +25,7 @@ def run(scenario: Scenario, policy=None) -> RunResult:
     return RunResult(metrics=Metrics.from_dict(json.loads(metrics_json)), trace=parse_trace(trace_jsonl))
 
 
-def compare(scenario: Scenario, config: StragglerConfig = None) -> AbResult:
+def compare(scenario: Scenario, config: Optional[StragglerConfig] = None) -> AbResult:
     """A/B the scenario under baseline vs straggler. Returns both Metrics + deltas."""
     if config is None:
         config = StragglerConfig()
