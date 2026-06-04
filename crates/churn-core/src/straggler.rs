@@ -267,7 +267,13 @@ mod tests {
 
     #[test]
     fn config_round_trips_through_json() {
-        let cfg = StragglerConfig { k: 2.5, quorum: 0.8, max_sidelines: 4, history: 6, min_deadline: 2 };
+        let cfg = StragglerConfig {
+            k: 2.5,
+            quorum: 0.8,
+            max_sidelines: 4,
+            history: 6,
+            min_deadline: 2,
+        };
         let json = serde_json::to_string(&cfg).unwrap();
         let back: StragglerConfig = serde_json::from_str(&json).unwrap();
         assert_eq!(back.k, 2.5);
