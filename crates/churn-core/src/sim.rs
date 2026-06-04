@@ -93,10 +93,13 @@ impl Simulator {
         let inject = self.scenario.injects[index].clone();
         match inject {
             Inject::Crash { id, .. } => {
+                // A crash is a *silent* death: the worker stops responding but stays
+                // in membership until the heartbeat monitor detects the silence and
+                // evicts it (mirrors PRIME). Graceful `Leave` is what removes a
+                // member immediately.
                 if let Some(w) = self.workers.get_mut(&id) {
                     w.crash();
                 }
-                self.membership.remove(id);
                 self.emit(Event::WorkerCrashed { at: self.clock, id });
             }
             Inject::Leave { id, .. } => {
@@ -162,6 +165,8 @@ impl Simulator {
         w.activate();
         w.last_heartbeat = self.clock;
         self.membership.insert(id);
+        let hb_at = self.clock.saturating_add(self.scenario.heartbeat_period);
+        self.queue.schedule(hb_at, Op::HeartbeatTick { id });
         self.emit(Event::WorkerJoined { at: self.clock, id });
         self.emit(Event::WorkerActivated { at: self.clock, id });
         self.inner_progress.entry(id).or_insert(0);
@@ -293,8 +298,63 @@ impl Simulator {
         self.resolve_round(policy);
     }
 
-    /// Heartbeat handling is implemented in Task 15; stub keeps `run` total.
-    fn on_heartbeat_tick(&mut self, _id: WorkerId, _policy: &mut dyn Policy) {}
+    /// Periodic heartbeat monitor tick for one worker. A living member refreshes
+    /// its heartbeat and reschedules the next tick. A silent-but-still-present
+    /// member is evicted once the silence crosses the miss window; until then the
+    /// monitor keeps re-checking on each tick so detection is guaranteed. Workers
+    /// no longer in membership (evicted or departed) stop being monitored.
+    fn on_heartbeat_tick(&mut self, id: WorkerId, policy: &mut dyn Policy) {
+        let period = self.scenario.heartbeat_period;
+        let threshold = self.scenario.heartbeat_miss_threshold as u64;
+        // Stop monitoring workers that have left membership (evicted or departed).
+        if !self.membership.contains(id) {
+            return;
+        }
+        let (alive, last_heartbeat) = match self.workers.get(&id) {
+            Some(w) => (w.is_alive(), w.last_heartbeat),
+            None => return,
+        };
+        if alive {
+            if let Some(w) = self.workers.get_mut(&id) {
+                w.last_heartbeat = self.clock;
+            }
+            self.queue
+                .schedule(self.clock.saturating_add(period), Op::HeartbeatTick { id });
+            return;
+        }
+        // Silent but still a member: evict once the silence crosses the miss
+        // window, else keep checking on the next tick so detection is guaranteed.
+        let silent_for = self.clock.0.saturating_sub(last_heartbeat.0);
+        if silent_for >= period.saturating_mul(threshold) {
+            self.emit(Event::HeartbeatMiss { at: self.clock, id });
+            if let crate::policy::Action::Evict(victim) = policy.on_heartbeat_miss(id) {
+                self.evict(victim, policy);
+            }
+        } else {
+            self.queue
+                .schedule(self.clock.saturating_add(period), Op::HeartbeatTick { id });
+        }
+    }
+
+    /// Remove a worker from membership and record the eviction. If a barrier is
+    /// open, removing a member may complete the quorum and resolve the round.
+    fn evict(&mut self, id: WorkerId, policy: &mut dyn Policy) {
+        if !self.membership.contains(id) {
+            return;
+        }
+        self.membership.remove(id);
+        self.metrics.evictions += 1;
+        self.emit(Event::WorkerEvicted { at: self.clock, id });
+        if self.barrier_opened_at.is_some() {
+            let participants = self.membership.len();
+            let arrived_live = self.arrived.iter().filter(|a| self.membership.contains(**a)).count();
+            if arrived_live >= participants && participants > 0 {
+                // Drop any arrivals that are no longer members, then resolve.
+                self.arrived.retain(|a| self.membership.contains(*a));
+                self.resolve_round(policy);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -368,14 +428,53 @@ mod tests {
         assert!(resolved, "expected round 0 to resolve with both workers");
     }
 
+    fn crash_scenario() -> Scenario {
+        // Two workers; worker 1 crashes early. Heartbeat must evict it so the
+        // round can resolve with the survivor.
+        Scenario {
+            seed: 1,
+            workers: vec![
+                WorkerSpec { id: WorkerId(0), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+                WorkerSpec { id: WorkerId(1), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+            ],
+            injects: vec![Inject::Crash { id: WorkerId(1), at: Time(500) }],
+            inner_steps: 2,
+            target_outer_steps: 1,
+            horizon: Time(1_000_000),
+            heartbeat_period: 1000,
+            heartbeat_miss_threshold: 2,
+            base_latency: 100,
+            bandwidth_bpus: 10,
+            state_bytes: 100,
+        }
+    }
+
     #[test]
-    fn apply_inject_crash_records_event_and_removes_membership() {
+    fn crashed_worker_is_evicted_and_round_resolves() {
+        use crate::policy::BaselinePolicy;
+        let mut sim = Simulator::new(crash_scenario());
+        let mut policy = BaselinePolicy::new();
+        sim.run(&mut policy);
+        assert_eq!(sim.metrics().evictions, 1);
+        assert_eq!(sim.metrics().outer_steps_completed, 1);
+        let evicted = sim
+            .trace()
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::WorkerEvicted { id, .. } if *id == WorkerId(1)));
+        assert!(evicted, "worker 1 should have been evicted");
+    }
+
+    #[test]
+    fn apply_inject_crash_marks_crashed_but_keeps_membership() {
         let mut sim = Simulator::new(one_worker_scenario());
         sim.membership.insert(WorkerId(0));
         sim.clock = Time(5000);
         sim.apply_inject(0);
+        // A crash marks the worker dead but does NOT remove it from membership —
+        // the heartbeat monitor evicts it later once the silence is detected.
         assert_eq!(sim.workers[&WorkerId(0)].state, WorkerState::Crashed);
-        assert!(!sim.membership.contains(WorkerId(0)));
+        assert!(sim.membership.contains(WorkerId(0)));
         assert_eq!(
             sim.trace().events(),
             &[Event::WorkerCrashed { at: Time(5000), id: WorkerId(0) }]
