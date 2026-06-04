@@ -2655,6 +2655,6 @@ git commit -m "chore(core): clippy + rustfmt pass"
 ## Deferred to follow-up plans (out of scope here)
 
 1. **`churn-py` (PyO3 + maturin)** — expose `Simulator`, `Scenario`, policy registration, `run() -> (Metrics, Trace)`; `python/churn/` builders + plotting; maturin wheel smoke test.
-2. **Phase 2 `StragglerPolicy`** — adaptive deadline (`median + k·MAD`), partial-participation quorum with sidelining, graduated slow-node eviction; A/B harness vs baseline on identical seeds.
+2. **Phase 2 `StragglerPolicy`** — adaptive deadline (`median + k·MAD`), partial-participation quorum with sidelining, graduated slow-node eviction; A/B harness vs baseline on identical seeds. Note two engine seams left as documented no-ops in Phase 1, to be wired here: (a) the `Action` returned by `Policy::on_member_arrived` is currently dropped (`sim.rs`) — baseline returns `Action::None`; Phase 2 needs the engine to honor `Sideline`/`Evict` on arrival; (b) `BarrierPlan.quorum` is informational in Phase 1 — quorum is enforced by the policy in `on_deadline`; if Phase 2 wants instant-quorum early resolution (resolve as soon as `q` arrive, before the deadline) the engine's `arrive_at_barrier` must read `BarrierPlan.quorum` via `Membership::quorum_size`.
 3. **Joiner-stall modeling + late-join state fetch latency** (the partial-coverage note above).
 4. **Calibration constants** from small local PCCL runs (validation/fidelity strategy).
