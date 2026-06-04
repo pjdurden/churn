@@ -11,8 +11,8 @@ fn load(name: &str) -> Scenario {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../scenarios")
         .join(name);
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     Scenario::from_json(&text).expect("valid scenario")
 }
 
@@ -34,8 +34,14 @@ fn straggler_beats_baseline_on_persistent_straggler() {
         r.baseline.utilization()
     );
     // The persistent straggler is eventually evicted by the graduated response.
-    assert!(r.straggler.evictions >= 1, "expected the slow node to be evicted");
-    assert!(r.straggler.sidelines >= 1, "expected sidelines before eviction");
+    assert!(
+        r.straggler.evictions >= 1,
+        "expected the slow node to be evicted"
+    );
+    assert!(
+        r.straggler.sidelines >= 1,
+        "expected sidelines before eviction"
+    );
 }
 
 #[test]
@@ -52,10 +58,18 @@ fn transient_straggler_rejoins_and_is_not_evicted() {
     let evicted_w3 = events
         .iter()
         .any(|e| matches!(e, Event::WorkerEvicted { id, .. } if *id == WorkerId(3)));
-    let rejoined_w3 = events.iter().any(|e| matches!(e,
-        Event::OuterStepResolved { participants, .. } if participants.contains(&WorkerId(3))));
+    let rejoined_w3 = events.iter().any(|e| {
+        matches!(e,
+        Event::OuterStepResolved { participants, .. } if participants.contains(&WorkerId(3)))
+    });
 
-    assert!(sidelined_w3, "transient straggler should be sidelined at least once");
+    assert!(
+        sidelined_w3,
+        "transient straggler should be sidelined at least once"
+    );
     assert!(!evicted_w3, "transient straggler should NOT be evicted");
-    assert!(rejoined_w3, "transient straggler should rejoin a later round");
+    assert!(
+        rejoined_w3,
+        "transient straggler should rejoin a later round"
+    );
 }

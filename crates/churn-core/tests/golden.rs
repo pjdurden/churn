@@ -135,8 +135,8 @@ fn run_straggler_trace(scenario: Scenario) -> String {
 }
 
 fn persistent_straggler_scenario() -> Scenario {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../scenarios/persistent_straggler.json");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/persistent_straggler.json");
     Scenario::from_json(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -156,7 +156,10 @@ fn straggler_sidelines_then_evicts_without_unbounded_wait() {
     sim.run(&mut policy);
     let m = sim.metrics();
     assert!(m.sidelines >= 1, "expected at least one sideline");
-    assert_eq!(m.evictions, 1, "expected the persistent straggler evicted once");
+    assert_eq!(
+        m.evictions, 1,
+        "expected the persistent straggler evicted once"
+    );
     // Bounded stall: round 0 is a cold start (no deadline history yet) so it waits
     // for the from-start straggler ≈9000µs to seed the estimate; every round after
     // pays only a ~1µs deadline stall. That stays an order of magnitude below the

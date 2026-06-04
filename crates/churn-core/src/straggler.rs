@@ -84,10 +84,7 @@ impl StragglerPolicy {
             return None;
         }
         let med = Self::median(&flat);
-        let devs: Vec<u64> = flat
-            .iter()
-            .map(|&x| x.abs_diff(med))
-            .collect();
+        let devs: Vec<u64> = flat.iter().map(|&x| x.abs_diff(med)).collect();
         let mad = Self::median(&devs);
         let off = med.saturating_add((self.cfg.k * mad as f64) as u64);
         Some(off.max(self.cfg.min_deadline))
@@ -219,7 +216,10 @@ mod tests {
         let r = p.on_deadline(&arrived, &m(4));
         assert_eq!(
             r,
-            RoundResolution::Resolve { participants: arrived, evict: Vec::new() }
+            RoundResolution::Resolve {
+                participants: arrived,
+                evict: Vec::new()
+            }
         );
         assert_eq!(p.consecutive_sidelines.get(&WorkerId(3)), Some(&1));
     }

@@ -4,8 +4,8 @@
 use crate::metrics::Metrics;
 use crate::policy::BaselinePolicy;
 use crate::scenario::Scenario;
-use crate::straggler::{StragglerConfig, StragglerPolicy};
 use crate::sim::Simulator;
+use crate::straggler::{StragglerConfig, StragglerPolicy};
 
 /// Both runs' metrics plus convenience deltas.
 #[derive(Debug, Clone)]
@@ -62,8 +62,18 @@ mod tests {
         Scenario {
             seed: 1,
             workers: vec![
-                WorkerSpec { id: WorkerId(0), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
-                WorkerSpec { id: WorkerId(1), join_at: Time::ZERO, inner_step_mean: 1000, inner_step_jitter: 0 },
+                WorkerSpec {
+                    id: WorkerId(0),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+                WorkerSpec {
+                    id: WorkerId(1),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
             ],
             injects: Vec::<Inject>::new(),
             inner_steps: 1,

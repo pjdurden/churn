@@ -291,7 +291,10 @@ impl Simulator {
             return;
         }
         let (participants, evict) = match policy.on_deadline(&self.arrived, &self.membership) {
-            crate::policy::RoundResolution::Resolve { participants, evict } => (participants, evict),
+            crate::policy::RoundResolution::Resolve {
+                participants,
+                evict,
+            } => (participants, evict),
             crate::policy::RoundResolution::Wait => return,
         };
         self.barrier_resolved = true;
