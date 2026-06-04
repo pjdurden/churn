@@ -1,0 +1,5 @@
+//! `churn-core` — a deterministic discrete-event simulator of elastic-membership
+//! DiLoCo-style training. The engine owns time, membership, network, and events;
+//! a [`Policy`] owns only the round decisions. Same seed + scenario ⇒ identical trace.
+
+// Modules are added task-by-task; see docs/superpowers/plans for the build order.
