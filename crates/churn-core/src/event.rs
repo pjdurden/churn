@@ -54,6 +54,15 @@ pub enum Event {
         at: Time,
         id: WorkerId,
     },
+    WorkerSidelined {
+        at: Time,
+        id: WorkerId,
+        round: u64,
+    },
+    WorkerRestored {
+        at: Time,
+        id: WorkerId,
+    },
     PartitionSet {
         at: Time,
     },
@@ -80,6 +89,8 @@ impl Event {
             | Event::MemberArrived { at, .. }
             | Event::HeartbeatMiss { at, .. }
             | Event::WorkerEvicted { at, .. }
+            | Event::WorkerSidelined { at, .. }
+            | Event::WorkerRestored { at, .. }
             | Event::PartitionSet { at }
             | Event::PartitionCleared { at }
             | Event::OuterStepResolved { at, .. } => *at,
@@ -111,5 +122,18 @@ mod tests {
         let back: Event = serde_json::from_str(&json).unwrap();
         assert_eq!(e, back);
         assert!(json.contains("\"kind\":\"OuterStepResolved\""));
+    }
+
+    #[test]
+    fn sidelined_round_trips_through_json() {
+        let e = Event::WorkerSidelined {
+            at: Time(500),
+            id: WorkerId(3),
+            round: 2,
+        };
+        let json = serde_json::to_string(&e).unwrap();
+        assert!(json.contains("\"kind\":\"WorkerSidelined\""));
+        assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), e);
+        assert_eq!(e.at(), Time(500));
     }
 }
