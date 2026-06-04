@@ -148,6 +148,31 @@ fn golden_straggler_persistent() {
     );
 }
 
+fn late_joiner_scenario_file() -> Scenario {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/late_joiner.json");
+    Scenario::from_json(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn golden_late_joiner() {
+    assert_golden("late_joiner.jsonl", run_trace(late_joiner_scenario_file()));
+}
+
+#[test]
+fn late_joiner_stall_and_boundary_entry() {
+    // Behavior independent of the exact golden bytes.
+    let mut sim = Simulator::new(late_joiner_scenario_file());
+    let mut policy = BaselinePolicy::new();
+    sim.run(&mut policy);
+    assert_eq!(sim.metrics().joiner_stall_time, 110, "one late joiner fetch = 110us");
+    let has_started = sim
+        .trace()
+        .events()
+        .iter()
+        .any(|e| matches!(e, churn_core::event::Event::JoinFetchStarted { id, .. } if *id == churn_core::ids::WorkerId(3)));
+    assert!(has_started, "expected a JoinFetchStarted for w3");
+}
+
 #[test]
 fn straggler_sidelines_then_evicts_without_unbounded_wait() {
     // Behavior assertion independent of the exact golden bytes.
