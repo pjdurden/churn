@@ -5,17 +5,24 @@ from dataclasses import dataclass, field, asdict
 class ModelConfig:
     kind: str = "mlp"          # "mlp" | "nanogpt"
     # mlp:
-    in_dim: int = 64; hidden: int = 128; out_dim: int = 8
+    in_dim: int = 64
+    hidden: int = 128
+    out_dim: int = 8
     # nanogpt:
-    n_layer: int = 6; n_head: int = 6; n_embd: int = 384
-    block_size: int = 256; vocab_size: int = 0   # filled from data
+    n_layer: int = 6
+    n_head: int = 6
+    n_embd: int = 384
+    block_size: int = 256
+    vocab_size: int = 0   # filled from data
     def __post_init__(self):
         if self.kind not in ("mlp", "nanogpt"):
             raise ValueError(f"unknown model kind {self.kind}")
 
 @dataclass
 class StragglerConfig:
-    quorum: float = 0.6; k: float = 2.0; min_deadline: float = 0.0
+    quorum: float = 0.6
+    k: float = 2.0
+    min_deadline: float = 0.0
     sideline_evict_after: int = 2
     def __post_init__(self):
         if not 0.0 < self.quorum <= 1.0:
