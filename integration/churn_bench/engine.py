@@ -22,7 +22,7 @@ def run_rank(transport, cfg, policy_name):
     P = model.numel()
     is_coord = transport.is_coordinator()
     is_slow = rank == cfg.slow_rank
-    inject = {"slow": True, "sleep": cfg.slow_factor * 0.001} if is_slow else None
+    inject = {"slow": True, "factor": cfg.slow_factor} if is_slow else None
     members = list(range(cfg.world_size))
     policy = _make_policy(policy_name, cfg) if is_coord else None
     curve, sidelines, evictions, active = [], 0, 0, True

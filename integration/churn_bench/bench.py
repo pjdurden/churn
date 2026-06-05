@@ -17,6 +17,9 @@ def run_ab(cfg):
             kw["port"] = cfg.backend.port
         backend = get_backend(cfg.backend.name, **kw)
         return backend.launch(make_entry(cfg, policy_name), cfg)
+    # NOTE: baseline runs first and absorbs PyTorch's one-time kernel cold-start (~seconds).
+    # On short local_inproc/MLP runs this dominates and inflates the smoke speedup; on the
+    # real headline run (nanoGPT, many outer steps) it is negligible. Cite only the headline run.
     base = run("baseline")
     strag = run("straggler")
     t_base, base_ok = _time_to_target(base, cfg.target_loss)

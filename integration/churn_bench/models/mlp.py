@@ -53,10 +53,12 @@ class MLPModel(Model):
         before = self.flat_params().clone()
         opt = torch.optim.AdamW(self.net.parameters(), lr=lr)
         lossf = nn.CrossEntropyLoss()
+        factor = inject.get("factor", 1.0) if inject and inject.get("slow") else 1.0
         for x, y in itertools.islice(batches, H):
+            t0 = time.perf_counter()
             opt.zero_grad(); loss = lossf(self.net(x), y); loss.backward(); opt.step()
-            if inject and inject.get("slow"):
-                time.sleep(inject.get("sleep", 0.0))   # deterministic straggler injection
+            if factor > 1.0:
+                time.sleep((factor - 1.0) * (time.perf_counter() - t0))
         return self.flat_params() - before
 
     def apply_pseudo_grad(self, update: torch.Tensor, outer_lr: float, momentum: float) -> None:
