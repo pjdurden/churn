@@ -7,7 +7,7 @@ APPLY, SIDELINE, EVICT = 1.0, 0.0, -1.0
 
 
 def encode_response(flag: float, update: torch.Tensor) -> torch.Tensor:
-    body = update if flag == APPLY else torch.zeros_like(update)
+    body = (update if flag == APPLY else torch.zeros_like(update)).to(torch.float32)
     return torch.cat([torch.tensor([flag], dtype=torch.float32), body]).contiguous()
 
 
