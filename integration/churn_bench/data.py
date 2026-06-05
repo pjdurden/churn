@@ -24,7 +24,7 @@ class CharData:
         cache.parent.mkdir(parents=True, exist_ok=True)
         if not cache.exists():
             urllib.request.urlretrieve(_URL, cache)
-        text = cache.read_text()
+        text = cache.read_text(encoding="utf-8")
         return cls.from_text(text, block_size)
 
     def _shard_range(self, split, rank, world_size):
@@ -36,7 +36,7 @@ class CharData:
 
     def batch(self, split, rank, world_size, batch, generator):
         a, b = self._shard_range(split, rank, world_size) if split == "train" else self._splits[split]
-        hi = b - self.block_size - 1
+        hi = b - self.block_size
         ix = torch.randint(a, max(a + 1, hi), (batch,), generator=generator)
         x = torch.stack([self.ids[i:i + self.block_size] for i in ix])
         y = torch.stack([self.ids[i + 1:i + 1 + self.block_size] for i in ix])
