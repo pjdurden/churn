@@ -30,7 +30,7 @@ pytest python/tests/
 ```
 
 The `integration/` directory (real `torch.distributed`/gloo validation) has its own `.venv` and is
-**outside** the cargo workspace, the wheel, and the CI gate — see `integration/README` for its setup.
+**outside** the cargo workspace, the wheel, and the CI gate — see `integration/README.md` for its setup.
 
 ## Before you open a PR
 
