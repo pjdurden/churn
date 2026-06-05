@@ -1,4 +1,5 @@
 from __future__ import annotations
+import itertools
 import time
 import torch
 import torch.nn as nn
@@ -47,17 +48,14 @@ class MLPModel(Model):
             y = torch.randint(0, mc.out_dim, (self.cfg.batch,), generator=g)
             yield x, y
 
-    def inner_steps(self, batches, H: int, lr: float, inject) -> torch.Tensor:
+    def inner_steps(self, batches, H, lr, inject):
         before = self.flat_params().clone()
         opt = torch.optim.AdamW(self.net.parameters(), lr=lr)
         lossf = nn.CrossEntropyLoss()
-        for x, y in batches:
-            opt.zero_grad()
-            loss = lossf(self.net(x), y)
-            loss.backward()
-            opt.step()
+        for x, y in itertools.islice(batches, H):
+            opt.zero_grad(); loss = lossf(self.net(x), y); loss.backward(); opt.step()
             if inject and inject.get("slow"):
-                time.sleep(inject["sleep"])     # deterministic straggler injection
+                time.sleep(inject.get("sleep", 0.0))   # deterministic straggler injection
         return self.flat_params() - before
 
     def apply_pseudo_grad(self, update: torch.Tensor, outer_lr: float, momentum: float) -> None:
