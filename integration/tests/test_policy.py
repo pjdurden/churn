@@ -1,5 +1,5 @@
 """Unit tests for the pure-Python policy logic (no torch). Run: python3 test_policy.py"""
-from policy import Baseline, Straggler, median, mad
+from churn_bench.policy import Baseline, Straggler, median, mad
 
 
 def test_median_and_mad():
@@ -18,7 +18,7 @@ def test_baseline_waits_for_everyone():
 
 
 def test_straggler_cold_start_has_no_deadline():
-    p = Straggler(k=3.0, quorum=0.75, max_sidelines=3)
+    p = Straggler(k=3.0, quorum=0.75, sideline_evict_after=3)
     assert p.step_open([0, 1, 2, 3], 100.0) is None       # empty history
 
 
@@ -33,7 +33,7 @@ def test_straggler_deadline_from_history():
 
 
 def test_straggler_quorum_and_graduated_evict():
-    p = Straggler(k=3.0, quorum=0.75, max_sidelines=3)
+    p = Straggler(k=3.0, quorum=0.75, sideline_evict_after=3)
     m = [0, 1, 2, 3]
     # 3 of 4 arrived (ceil(0.75*4)=3) -> resolve with those, sideline rank 3
     parts, evict = p.resolve(arrived=[0, 1, 2], members=m)
@@ -45,7 +45,7 @@ def test_straggler_quorum_and_graduated_evict():
 
 
 def test_straggler_below_quorum_waits():
-    p = Straggler(k=3.0, quorum=0.75, max_sidelines=3)
+    p = Straggler(k=3.0, quorum=0.75, sideline_evict_after=3)
     parts, evict = p.resolve(arrived=[0, 1], members=[0, 1, 2, 3])  # 2 < ceil(3)
     assert parts == [] and evict == []
 
@@ -62,7 +62,7 @@ def test_quorum_met_predicate_is_pure():
 
 
 def test_timely_arrival_resets_counter():
-    p = Straggler(k=3.0, quorum=0.75, max_sidelines=3)
+    p = Straggler(k=3.0, quorum=0.75, sideline_evict_after=3)
     m = [0, 1, 2, 3]
     p.resolve(arrived=[0, 1, 2], members=m)            # rank 3 sidelined -> 1
     assert p.consecutive_sidelines.get(3) == 1
