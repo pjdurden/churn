@@ -1,8 +1,9 @@
 from __future__ import annotations
-import urllib.request, pathlib
+import urllib.request, pathlib, hashlib
 import torch
 
 _URL = "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
+_SHA256 = "86c4e6aa9db7c042ec79f339dcb96d42b0075e16b8fc2e86bf0ca57e2dc565ed"
 
 class CharData:
     def __init__(self, ids: torch.Tensor, stoi: dict, block_size: int):
@@ -24,7 +25,15 @@ class CharData:
         cache.parent.mkdir(parents=True, exist_ok=True)
         if not cache.exists():
             urllib.request.urlretrieve(_URL, cache)
-        text = cache.read_text(encoding="utf-8")
+        data = cache.read_bytes()
+        got = hashlib.sha256(data).hexdigest()
+        if got != _SHA256:
+            raise ValueError(
+                f"tinyshakespeare.txt integrity check failed: "
+                f"expected {_SHA256}, got {got} ({len(data)} bytes). "
+                f"Delete {cache} and re-run to re-download."
+            )
+        text = data.decode("utf-8")
         return cls.from_text(text, block_size)
 
     def _shard_range(self, split, rank, world_size):

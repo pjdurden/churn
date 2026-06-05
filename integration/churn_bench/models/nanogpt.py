@@ -60,14 +60,16 @@ def _load_data(cfg):
     return CharData.download(cache, cfg.model.block_size)
 
 class NanoGPTModel(Model):
-    def __init__(self, cfg, rank: int):
+    def __init__(self, cfg, rank: int, data=None):
         self.cfg, self.rank = cfg, rank
-        self.data = _load_data(cfg)
+        self.data = data if data is not None else _load_data(cfg)
         cfg.model.vocab_size = self.data.vocab_size      # fill vocab from data
         with _INIT_LOCK:
             torch.manual_seed(cfg.seed)                  # lock => identical init across ranks
             self.net = _GPT(cfg.model)
-        self._vel = torch.zeros(self.numel())
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.net.to(self.device)
+        self._vel = torch.zeros(self.numel())             # velocity stays on CPU (gloo transport)
         self._g = torch.Generator().manual_seed(cfg.seed + 1000 + rank)
     def numel(self): return sum(p.numel() for p in self.net.parameters())
     def flat_params(self): return torch.cat([p.data.flatten() for p in self.net.parameters()])
@@ -85,22 +87,26 @@ class NanoGPTModel(Model):
             yield self.data.batch("val", self.rank, self.cfg.world_size,
                                   self.cfg.batch, g)
     def inner_steps(self, batches, H, lr, inject):
-        before = self.flat_params().clone()
+        before = self.flat_params().detach().cpu().clone()
         opt = torch.optim.AdamW(self.net.parameters(), lr=lr)
         factor = inject.get("factor", 1.0) if inject and inject.get("slow") else 1.0
         for x, y in itertools.islice(batches, H):
+            x, y = x.to(self.device), y.to(self.device)
             t0 = time.perf_counter()
             opt.zero_grad(); _, loss = self.net(x, y); loss.backward(); opt.step()
             if factor > 1.0:
                 time.sleep((factor - 1.0) * (time.perf_counter() - t0))
-        return self.flat_params() - before
+        return (self.flat_params().detach().cpu() - before)  # pseudo-grad on CPU for gloo
     def apply_pseudo_grad(self, update, outer_lr, momentum):
+        update = update.cpu()                            # coerce to CPU (transport delivers CPU)
         self._vel = momentum * self._vel + update
         step = (momentum * self._vel + update) if momentum > 0 else update
-        self._set_flat(self.flat_params() + outer_lr * step)
+        new_flat = self.flat_params().detach().cpu() + outer_lr * step
+        self._set_flat(new_flat)                         # copy_ handles CPU->CUDA if needed
     def eval_loss(self, val_batches):
         tot = n = 0.0
         with torch.no_grad():
             for x, y in val_batches:
+                x, y = x.to(self.device), y.to(self.device)
                 _, loss = self.net(x, y); tot += loss.item(); n += 1
         return tot / max(n, 1)
