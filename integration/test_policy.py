@@ -50,6 +50,17 @@ def test_straggler_below_quorum_waits():
     assert parts == [] and evict == []
 
 
+def test_quorum_met_predicate_is_pure():
+    b = Baseline()
+    assert b.quorum_met([0, 1, 2], [0, 1, 2]) is True
+    assert b.quorum_met([0, 1], [0, 1, 2]) is False
+    s = Straggler(quorum=0.75)
+    assert s.quorum_met([0, 1, 2], [0, 1, 2, 3]) is True   # ceil(0.75*4)=3
+    assert s.quorum_met([0, 1], [0, 1, 2, 3]) is False
+    # pure: querying must not mutate history or sideline counters
+    assert list(s.offset_history) == [] and s.consecutive_sidelines == {}
+
+
 def test_timely_arrival_resets_counter():
     p = Straggler(k=3.0, quorum=0.75, max_sidelines=3)
     m = [0, 1, 2, 3]

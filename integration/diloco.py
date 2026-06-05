@@ -69,10 +69,9 @@ def run_rank(rank: int, cfg: dict, result_list):
             if update is not None:
                 apply_pseudo_grad(model, update)
         else:
-            if rank not in members:
-                break
-            # send pseudo-grad to coordinator (blocking send is fine — coordinator already
-            # posted its recv thread before we get here)
+            # Membership lives only in the coordinator; a worker learns it was evicted
+            # from the response (flag == -1.0), which sets `active = False` and ends the
+            # loop next iteration — there is no separate worker-side membership to check.
             dist.send(pg, dst=0, tag=_pg_tag(s))
             resp = torch.empty(P + 1)
             _recv_with_timeout(resp, src=0, tag=_resp_tag(s), cap=hard_cap)
@@ -119,25 +118,32 @@ def _coordinator_step(s, P, own_pg, policy, members, gather_times, hard_cap):
     arrived = [0]
     policy.record_arrival(0, 0.0)
 
-    # poll until all arrived, deadline hit, or hard cap
-    while len(arrived) < len(members):
+    # Wait until the round can resolve: everyone has arrived, or (Straggler only) the
+    # soft deadline has passed AND the quorum is met. Baseline has no deadline, so it
+    # waits for all. If the quorum is not met when the deadline passes, keep waiting
+    # (more may arrive) — the policy's "Wait" semantics. The hard cap is a deadlock
+    # guard: if it fires we RAISE rather than silently resolving a partial/invalid step.
+    while True:
         now = time.perf_counter()
         for r in others:
             if r not in arrived and events[r].is_set():
                 arrived.append(r)
                 policy.record_arrival(r, now - t_open)
-        if len(arrived) >= len(members):
-            break
-        if deadline is not None and now >= deadline:
+        all_here = len(arrived) >= len(members)
+        deadline_passed = deadline is not None and now >= deadline
+        if all_here or (deadline_passed and policy.quorum_met(arrived, members)):
             break
         if now - t_open >= hard_cap:
-            break
+            raise TimeoutError(
+                f"coordinator gather exceeded hard cap {hard_cap}s at step {s}: "
+                f"arrived {sorted(arrived)} of members {members}"
+            )
         time.sleep(0.001)
     gather_times.append(time.perf_counter() - t_open)
 
+    # By construction we only reach here when the round can resolve, so `resolve`
+    # returns a non-empty participant set (no partial-step fallback needed).
     participants, evict = policy.resolve(arrived, members)
-    if not participants:
-        participants = list(arrived)  # safety: never stall forever in the harness
 
     # average participants' pseudo-gradients (coordinator always participates)
     acc = own_pg.clone()
