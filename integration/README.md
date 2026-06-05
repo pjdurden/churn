@@ -17,3 +17,9 @@ constants. Out of the Cargo workspace and the `churn` wheel — run on demand, n
     .venv/bin/python calibrate.py         # writes results/REPORT.md + results/calibration.json
 
 See `docs/superpowers/specs/2026-06-05-gloo-validation-design.md` for the design.
+
+## Results
+
+`results/REPORT.md` records the latest validated run: the real torch/gloo A/B (baseline vs
+straggler wall-clock + eviction of the slow rank) alongside the calibrated simulator's prediction,
+with a ✅/❌ on whether the directions agree. Regenerate with `.venv/bin/python calibrate.py`.
