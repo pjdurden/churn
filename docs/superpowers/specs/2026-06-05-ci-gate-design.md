@@ -29,8 +29,9 @@ automated gate on every PR is the foundation of "rigor" — and it produces the 
   latter already runs the unit tests, the determinism proptests (200 cases each), and the golden
   tests (a trace drift is a failed assertion), so the "determinism + golden gate" needs no separate
   steps.
-- The `python` job builds the wheel via `maturin develop` and runs `pytest python/tests/` (the 15
-  smoke tests).
+- The `python` job builds + installs the wheel via `pip install .` (which uses the maturin PEP 517
+  backend from `pyproject.toml`, no virtualenv needed on the runner) and runs `pytest python/tests/`
+  (the 15 smoke tests).
 - Fast feedback: dependency caching; cancel superseded runs per ref.
 
 ### Non-goals
@@ -44,7 +45,10 @@ automated gate on every PR is the foundation of "rigor" — and it produces the 
 - A PR that breaks a test, clippy, fmt, a golden trace, the determinism invariant, or a Python smoke
   test shows a **failing** `rust` or `python` check.
 - A clean PR shows both checks green.
-- The two checks are named `rust` and `python` so they can be required by branch protection later.
+- The two jobs surface as check runs `rust` and `python`. Branch protection's required-check
+  *contexts* for GitHub Actions are workflow-prefixed, so to require them use **`ci / rust`** and
+  **`ci / python`** (workflow `ci` + job name); confirm against the live required-checks picker when
+  protection is enabled.
 
 ## Design
 
@@ -73,15 +77,17 @@ concurrency:
 1. `actions/checkout@v4`
 2. `actions/setup-python@v5` with `python-version: "3.10"`
 3. `dtolnay/rust-toolchain@stable` + `Swatinem/rust-cache@v2` (the cdylib is compiled by maturin)
-4. `pip install "maturin>=1,<2" pytest`
-5. `maturin develop` (builds `churn._native` + installs the `churn` package into the runner's Python)
-6. `pytest python/tests/ -q`
+4. `pip install . pytest` (builds + installs the `churn` wheel via the maturin PEP 517 backend, plus
+   pytest — no virtualenv needed on the runner)
+5. `pytest python/tests/ -q`
 
 The two jobs run in parallel; each is an independent required-status-check candidate.
 
 ### Pinned action versions
-Use tagged major versions (`@v4`, `@v2`, `@v5`, `dtolnay/rust-toolchain@stable`) — standard, widely
-used, and Dependabot-updatable later. No third-party action beyond these well-known ones.
+Pin every action to a full **commit SHA** (with a trailing `# v4` / `# stable` comment) for
+supply-chain safety and reproducibility — a floating tag like `@stable` can change the workflow's
+behavior with no repo change. Dependabot still updates SHA pins (bumping the SHA + comment). Applies
+to `actions/checkout`, `actions/setup-python`, `dtolnay/rust-toolchain`, and `Swatinem/rust-cache`.
 
 ## Error handling / cost
 - Each step fails the job on non-zero exit (default), surfacing the exact failing gate.
@@ -91,13 +97,13 @@ used, and Dependabot-updatable later. No third-party action beyond these well-kn
 
 ## Testing the workflow itself
 - The workflow is exercised by being pushed and observed on a PR: open the CI PR and confirm both
-  `rust` and `python` checks run and pass on the (green) branch.
+  the `rust` and `python` check runs pass on the (green) branch.
 - A negative check is optional but recommended once: a throwaway commit that breaks a test should
   turn the `rust` check red (then revert) — documented in the plan as a manual confirmation, not a
   committed artifact.
 
 ## Follow-ups (out of scope here)
-- Once merged, add `rust` and `python` to `required_status_checks` in
-  `scripts/apply-branch-protection.sh` (that script lives on the unmerged `chore/branch-protection`
-  branch; wiring the check names is a one-line edit when it lands).
+- Once merged, add `ci / rust` and `ci / python` (the workflow-prefixed contexts) to
+  `required_status_checks.contexts` in `scripts/apply-branch-protection.sh` (that script lives on the
+  unmerged `chore/branch-protection` branch; wiring the contexts is a one-line edit when it lands).
 - macOS/Windows matrix + published wheels — v1.3 (adoption).
