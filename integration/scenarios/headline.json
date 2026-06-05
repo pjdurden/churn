@@ -1,0 +1,5 @@
+{ "world_size": 4, "outer_steps": 80, "slow_factor": 10.0, "H": 16, "lr": 0.0003,
+  "outer_lr": 0.7, "outer_momentum": 0.9, "target_loss": 1.8, "batch": 32, "seed": 42,
+  "model": { "kind": "nanogpt", "n_layer": 6, "n_head": 6, "n_embd": 384, "block_size": 256 },
+  "straggler": { "quorum": 0.6, "k": 2.0, "sideline_evict_after": 2 },
+  "backend": { "name": "gloo_single_node", "port": 29500, "hard_cap": 120.0 } }

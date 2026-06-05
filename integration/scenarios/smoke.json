@@ -1,0 +1,3 @@
+{ "world_size": 4, "outer_steps": 4, "slow_factor": 10.0,
+  "model": { "kind": "mlp" },
+  "backend": { "name": "local_inproc" } }

@@ -46,10 +46,10 @@ class Straggler:
     """Adaptive deadline (median + k*MAD over a rolling offset history), partial-
     participation quorum, and graduated sideline -> evict."""
 
-    def __init__(self, k=3.0, quorum=0.75, max_sidelines=3, history=8, min_deadline=0.0):
+    def __init__(self, k=3.0, quorum=0.75, sideline_evict_after=3, history=8, min_deadline=0.0):
         self.k = k
         self.quorum = quorum
-        self.max_sidelines = max_sidelines
+        self.sideline_evict_after = sideline_evict_after
         self.history = history
         self.min_deadline = min_deadline
         self.round_offsets = []          # this step's arrival offsets (seconds)
@@ -90,7 +90,7 @@ class Straggler:
                 self.consecutive_sidelines.pop(r, None)
             else:
                 c = self.consecutive_sidelines.get(r, 0) + 1
-                if c >= self.max_sidelines:
+                if c >= self.sideline_evict_after:
                     evict.append(r)
                     self.consecutive_sidelines.pop(r, None)
                 else:
