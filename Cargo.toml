@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/churn-core"]
+members = ["crates/churn-core", "crates/churn-py"]
 
 [workspace.package]
 edition = "2021"
