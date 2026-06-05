@@ -75,3 +75,49 @@ proptest! {
         prop_assert_eq!(a, b);
     }
 }
+
+prop_compose! {
+    fn arb_late_joiner_scenario()(
+        seed in any::<u64>(),
+        n in 2u32..5,            // initial cohort size
+        mean in 500u64..3000,
+        join_at in 500u64..6000, // the late joiner's arrival
+        state_bytes in 50u64..2000,
+    ) -> Scenario {
+        let mut workers: Vec<WorkerSpec> = (0..n).map(|i| WorkerSpec {
+            id: WorkerId(i),
+            join_at: Time::ZERO,
+            inner_step_mean: mean,
+            inner_step_jitter: 0,
+        }).collect();
+        workers.push(WorkerSpec {
+            id: WorkerId(n),               // the late joiner
+            join_at: Time(join_at),
+            inner_step_mean: mean,
+            inner_step_jitter: 0,
+        });
+        Scenario {
+            seed,
+            workers,
+            injects: vec![],
+            inner_steps: 2,
+            target_outer_steps: 4,
+            horizon: Time(5_000_000),
+            heartbeat_period: 100_000,
+            heartbeat_miss_threshold: 5,
+            base_latency: 100,
+            bandwidth_bpus: 10,
+            state_bytes,
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(200))]
+    #[test]
+    fn late_joiner_same_seed_same_trace(scenario in arb_late_joiner_scenario()) {
+        let a = run_to_jsonl(scenario.clone());
+        let b = run_to_jsonl(scenario);
+        prop_assert_eq!(a, b);
+    }
+}

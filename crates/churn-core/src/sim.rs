@@ -42,6 +42,9 @@ pub struct Simulator {
     /// True once the current round has resolved, so a late `BarrierDeadline` op (or
     /// any other re-entry) cannot resolve the same round twice. Reset each round.
     barrier_resolved: bool,
+    /// Late joiners whose fetch has completed, waiting to be admitted at the next
+    /// outer-step boundary (DiLoCo: enter the outer step, don't stall the swarm).
+    pending_joins: Vec<WorkerId>,
 }
 
 impl Simulator {
@@ -62,6 +65,7 @@ impl Simulator {
             scenario,
             current_round: 0,
             barrier_resolved: false,
+            pending_joins: Vec::new(),
             inner_progress: BTreeMap::new(),
             arrived: Vec::new(),
             round_started_at: Time::ZERO,
@@ -84,9 +88,14 @@ impl Simulator {
                 spec.inner_step_jitter,
             );
             self.workers.insert(id, Worker::new(id, mean, jitter));
-            // Initial cohort (join_at == 0) starts a state fetch immediately;
-            // later joiners are scheduled at their join time.
-            self.queue.schedule(join_at, Op::JoinFetchComplete { id });
+            // The initial cohort (join_at == 0) has no shared state to fetch yet, so
+            // it is admitted directly (byte-identical to before). A late joiner
+            // (join_at > 0) goes through a bandwidth-modeled state fetch first.
+            if join_at == Time::ZERO {
+                self.queue.schedule(join_at, Op::JoinFetchComplete { id });
+            } else {
+                self.queue.schedule(join_at, Op::JoinFetchStart { id });
+            }
         }
     }
 
@@ -183,10 +192,48 @@ impl Simulator {
         );
     }
 
-    /// Handle a finished state fetch: activate the worker, add to membership,
-    /// and kick off its inner steps for the current round.
+    /// A late joiner begins fetching shared state (bandwidth-modeled). Charge the
+    /// fetch latency to `joiner_stall_time`, mark it in the trace, and schedule the
+    /// fetch to complete that much later.
+    fn on_join_fetch_start(&mut self, id: WorkerId) {
+        // A worker crashed or removed (via an inject) before its join time can never
+        // join — don't charge a fetch or emit a fetch event for it.
+        if !self.workers.get(&id).is_some_and(|w| w.is_alive()) {
+            return;
+        }
+        let dur = self.network.transfer_duration(self.scenario.state_bytes);
+        self.metrics.joiner_stall_time += dur.0;
+        self.emit(Event::JoinFetchStarted { at: self.clock, id });
+        self.queue.schedule(
+            self.clock.saturating_add(dur.0),
+            Op::JoinFetchComplete { id },
+        );
+    }
+
+    /// A worker's shared-state fetch finished. The initial cohort (clock 0, no round
+    /// in flight) is admitted immediately; a late joiner is held pending and admitted
+    /// at the next outer-step boundary so membership never changes mid-round.
     fn on_join_fetch_complete(&mut self, id: WorkerId, policy: &mut dyn Policy) {
         let _ = policy; // baseline ignores joins; kept for symmetry with phase 2
+        let Some(w) = self.workers.get(&id) else {
+            return;
+        };
+        if !w.is_alive() {
+            return;
+        }
+        self.emit(Event::WorkerJoined { at: self.clock, id });
+        if self.clock == Time::ZERO {
+            self.admit_worker(id);
+        } else {
+            self.pending_joins.push(id);
+        }
+    }
+
+    /// Bring a worker into the active membership for the current round: activate,
+    /// refresh its heartbeat, insert into membership, schedule its heartbeat tick and
+    /// first inner step, and emit `WorkerActivated`. (`WorkerJoined` is emitted by the
+    /// caller when the fetch completes.)
+    fn admit_worker(&mut self, id: WorkerId) {
         let Some(w) = self.workers.get_mut(&id) else {
             return;
         };
@@ -198,7 +245,6 @@ impl Simulator {
         self.membership.insert(id);
         let hb_at = self.clock.saturating_add(self.scenario.heartbeat_period);
         self.queue.schedule(hb_at, Op::HeartbeatTick { id });
-        self.emit(Event::WorkerJoined { at: self.clock, id });
         self.emit(Event::WorkerActivated { at: self.clock, id });
         self.inner_progress.entry(id).or_insert(0);
         if self.round_started_at == Time::ZERO {
@@ -375,6 +421,12 @@ impl Simulator {
         for id in ids {
             self.schedule_inner_step(id);
         }
+        // Admit joiners whose fetch completed during the round that just finished —
+        // they enter here, at the outer-step boundary, in fetch-completion order.
+        let pending: Vec<WorkerId> = std::mem::take(&mut self.pending_joins);
+        for id in pending {
+            self.admit_worker(id);
+        }
     }
 
     /// Run the simulation to the target outer step count or the horizon.
@@ -390,6 +442,7 @@ impl Simulator {
             }
             match op {
                 Op::JoinFetchComplete { id } => self.on_join_fetch_complete(id, policy),
+                Op::JoinFetchStart { id } => self.on_join_fetch_start(id),
                 Op::InnerStepComplete { id, round } => {
                     self.on_inner_step_complete(id, round, policy)
                 }
@@ -617,6 +670,144 @@ mod tests {
             .iter()
             .any(|e| matches!(e, Event::WorkerEvicted { id, .. } if *id == WorkerId(1)));
         assert!(evicted, "worker 1 should have been evicted");
+    }
+
+    fn late_joiner_scenario() -> Scenario {
+        // Three-worker cohort; worker 3 joins mid-run (during round 1).
+        Scenario {
+            seed: 1,
+            workers: vec![
+                WorkerSpec {
+                    id: WorkerId(0),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+                WorkerSpec {
+                    id: WorkerId(1),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+                WorkerSpec {
+                    id: WorkerId(2),
+                    join_at: Time::ZERO,
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+                WorkerSpec {
+                    id: WorkerId(3),
+                    join_at: Time(3000),
+                    inner_step_mean: 1000,
+                    inner_step_jitter: 0,
+                },
+            ],
+            injects: vec![],
+            inner_steps: 2,
+            target_outer_steps: 4,
+            horizon: Time(1_000_000),
+            heartbeat_period: 100_000,
+            heartbeat_miss_threshold: 5,
+            base_latency: 100,
+            bandwidth_bpus: 10,
+            state_bytes: 100,
+        }
+    }
+
+    #[test]
+    fn late_joiner_pays_fetch_latency() {
+        use crate::policy::BaselinePolicy;
+        let mut sim = Simulator::new(late_joiner_scenario());
+        let mut policy = BaselinePolicy::new();
+        sim.run(&mut policy);
+        // transfer_duration(state_bytes=100) = base_latency(100) + 100/bw(10) = 110.
+        assert_eq!(sim.metrics().joiner_stall_time, 110);
+        let started = sim
+            .trace()
+            .events()
+            .iter()
+            .find_map(|e| match e {
+                Event::JoinFetchStarted { at, id } if *id == WorkerId(3) => Some(at.0),
+                _ => None,
+            })
+            .expect("JoinFetchStarted for w3");
+        let joined = sim
+            .trace()
+            .events()
+            .iter()
+            .find_map(|e| match e {
+                Event::WorkerJoined { at, id } if *id == WorkerId(3) => Some(at.0),
+                _ => None,
+            })
+            .expect("WorkerJoined for w3");
+        assert_eq!(started, 3000);
+        assert_eq!(joined - started, 110);
+    }
+
+    #[test]
+    fn late_joiner_crashed_before_join_does_not_fetch() {
+        use crate::policy::BaselinePolicy;
+        let mut sc = late_joiner_scenario();
+        // Crash worker 3 before its join time (3000) — it can never join.
+        sc.injects.push(Inject::Crash {
+            id: WorkerId(3),
+            at: Time(1000),
+        });
+        let mut sim = Simulator::new(sc);
+        let mut policy = BaselinePolicy::new();
+        sim.run(&mut policy);
+        assert_eq!(
+            sim.metrics().joiner_stall_time,
+            0,
+            "a crashed pre-join worker must not fetch"
+        );
+        let started = sim
+            .trace()
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::JoinFetchStarted { id, .. } if *id == WorkerId(3)));
+        assert!(
+            !started,
+            "no JoinFetchStarted for a crashed pre-join worker"
+        );
+    }
+
+    #[test]
+    fn late_joiner_enters_at_outer_step_boundary() {
+        use crate::policy::BaselinePolicy;
+        let mut sim = Simulator::new(late_joiner_scenario());
+        let mut policy = BaselinePolicy::new();
+        sim.run(&mut policy);
+        // w3's fetch completes mid-round-1, so it enters only at the round-1→2
+        // boundary: it must appear in resolutions of round >= 2, never round 0 or 1.
+        let mut w3_rounds: Vec<u64> = sim
+            .trace()
+            .events()
+            .iter()
+            .filter_map(|e| match e {
+                Event::OuterStepResolved {
+                    round,
+                    participants,
+                    ..
+                } if participants.contains(&WorkerId(3)) => Some(*round),
+                _ => None,
+            })
+            .collect();
+        w3_rounds.sort_unstable();
+        assert!(
+            !w3_rounds.is_empty(),
+            "w3 should participate in at least one round"
+        );
+        assert!(
+            w3_rounds.iter().all(|&r| r >= 2),
+            "w3 entered too early: {w3_rounds:?}"
+        );
+        let activated = sim
+            .trace()
+            .events()
+            .iter()
+            .any(|e| matches!(e, Event::WorkerActivated { id, .. } if *id == WorkerId(3)));
+        assert!(activated, "w3 should be activated at the boundary");
     }
 
     #[test]
