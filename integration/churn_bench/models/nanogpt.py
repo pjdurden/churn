@@ -69,7 +69,6 @@ class NanoGPTModel(Model):
             self.net = _GPT(cfg.model)
         self._vel = torch.zeros(self.numel())
         self._g = torch.Generator().manual_seed(cfg.seed + 1000 + rank)
-        self._gv = torch.Generator().manual_seed(cfg.seed + 7)
     def numel(self): return sum(p.numel() for p in self.net.parameters())
     def flat_params(self): return torch.cat([p.data.flatten() for p in self.net.parameters()])
     def _set_flat(self, flat):
@@ -81,9 +80,10 @@ class NanoGPTModel(Model):
             yield self.data.batch("train", self.rank, self.cfg.world_size,
                                   self.cfg.batch, self._g)
     def val_batches(self, n):
+        g = torch.Generator().manual_seed(self.cfg.seed + 7)   # fresh each call => fixed val set
         for _ in range(n):
             yield self.data.batch("val", self.rank, self.cfg.world_size,
-                                  self.cfg.batch, self._gv)
+                                  self.cfg.batch, g)
     def inner_steps(self, batches, H, lr, inject):
         before = self.flat_params().clone()
         opt = torch.optim.AdamW(self.net.parameters(), lr=lr)
