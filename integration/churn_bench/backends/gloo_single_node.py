@@ -86,10 +86,11 @@ class GlooGather(Gather):
 class GlooTransport(Transport):
     """Wraps an already-initialised gloo process group."""
 
-    def __init__(self, rank: int, world_size: int, port: int):
+    def __init__(self, rank: int, world_size: int, port: int, hard_cap: float):
         self._rank = rank
         self._world_size = world_size
         self._port = port
+        self._hard_cap = hard_cap
 
     def rank(self) -> int:
         return self._rank
@@ -110,7 +111,7 @@ class GlooTransport(Transport):
 
     def recv_response(self, step: int, numel: int) -> torch.Tensor:
         buf = torch.empty(numel)
-        _recv_with_timeout(buf, src=0, tag=2 * step + 1, cap=60.0)
+        _recv_with_timeout(buf, src=0, tag=2 * step + 1, cap=self._hard_cap)
         return buf
 
     # --- coordinator side ---
@@ -161,7 +162,7 @@ def _worker(r: int, world_size: int, port: int, entry, cfg, result_list):
             world_size=world_size,
             init_method=f"tcp://127.0.0.1:{port}",
         )
-        transport = GlooTransport(r, world_size, port)
+        transport = GlooTransport(r, world_size, port, cfg.backend.hard_cap)
         res = entry(transport)
         # engine's run_rank calls transport.barrier() + transport.shutdown() before returning
         if r == 0:
@@ -200,8 +201,9 @@ class GlooSingleNode(Backend):
         for p in procs:
             p.join()
 
+        failed = [(r, p.exitcode) for r, p in enumerate(procs) if p.exitcode not in (0, None)]
+        if failed:
+            raise RuntimeError(f"gloo workers failed (rank, exitcode): {failed}")
         if not result_list:
-            raise RuntimeError(
-                "no result from coordinator (a worker likely crashed — check stderr above)"
-            )
+            raise RuntimeError("no result from coordinator (a worker likely crashed)")
         return result_list[0]
