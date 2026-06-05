@@ -1,0 +1,117 @@
+{
+  "constants": {
+    "fast_inner_step_us": 4288,
+    "slow_factor": 13,
+    "gather_us": 258409,
+    "param_bytes": 2704
+  },
+  "scenario": {
+    "seed": 42,
+    "workers": [
+      {
+        "id": 0,
+        "join_at": 0,
+        "inner_step_mean": 4288,
+        "inner_step_jitter": 0
+      },
+      {
+        "id": 1,
+        "join_at": 0,
+        "inner_step_mean": 4288,
+        "inner_step_jitter": 0
+      },
+      {
+        "id": 2,
+        "join_at": 0,
+        "inner_step_mean": 4288,
+        "inner_step_jitter": 0
+      },
+      {
+        "id": 3,
+        "join_at": 0,
+        "inner_step_mean": 4288,
+        "inner_step_jitter": 0
+      }
+    ],
+    "injects": [
+      {
+        "op": "Slow",
+        "id": 3,
+        "at": 0,
+        "factor": 13
+      }
+    ],
+    "inner_steps": 5,
+    "target_outer_steps": 8,
+    "horizon": 100000000,
+    "heartbeat_period": 10000000,
+    "heartbeat_miss_threshold": 5,
+    "base_latency": 100,
+    "bandwidth_bpus": 1,
+    "state_bytes": 2704
+  },
+  "real": {
+    "baseline": {
+      "policy": "baseline",
+      "wall_clock": 3.6578257090295665,
+      "inner_step_median": 0.02144100295845419,
+      "gather_median": 0.2584094760240987,
+      "sidelines": 0,
+      "evictions": 0,
+      "param_count": 676,
+      "outer_steps": 8
+    },
+    "straggler": {
+      "policy": "straggler",
+      "wall_clock": 2.777162712009158,
+      "inner_step_median": 0.004241589515004307,
+      "gather_median": 0.02847843599738553,
+      "sidelines": 4,
+      "evictions": 1,
+      "param_count": 676,
+      "outer_steps": 8
+    },
+    "cfg": {
+      "world_size": 4,
+      "outer_steps": 8,
+      "slow_rank": 3,
+      "slow_sleep": 0.05,
+      "H": 5,
+      "lr": 0.05,
+      "in_dim": 16,
+      "hidden": 32,
+      "out_dim": 4,
+      "batch": 64,
+      "seed": 42,
+      "hard_cap": 30.0,
+      "port": 29500,
+      "straggler": {
+        "k": 3.0,
+        "quorum": 0.6,
+        "max_sidelines": 3,
+        "history": 8,
+        "min_deadline": 0.0
+      }
+    }
+  },
+  "sim": {
+    "baseline": {
+      "wall_clock": 2201536,
+      "outer_steps_completed": 8,
+      "compute_busy_time": 2761472,
+      "straggler_stall_time": 2006784,
+      "joiner_stall_time": 0,
+      "evictions": 0,
+      "sidelines": 0
+    },
+    "straggler": {
+      "wall_clock": 400579,
+      "outer_steps_completed": 8,
+      "compute_busy_time": 921920,
+      "straggler_stall_time": 205827,
+      "joiner_stall_time": 0,
+      "evictions": 1,
+      "sidelines": 2
+    }
+  }
+}
