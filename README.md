@@ -154,9 +154,14 @@ pathology that the straggler policy avoids).
 - ✅ **Phase 1** — deterministic engine + `BaselinePolicy` + CLI + golden traces.
 - ✅ **Phase 2** — `StragglerPolicy` + A/B harness (the headline win above).
 - ✅ **Python wheel** — `churn` bindings + scenario builders + `run()`/`compare()`.
-- ⏳ **Deferred** — a thin real `prime-diloco`/`PCCL` integration bridge; joiner state-fetch
-  (joiner-stall) modeling; pseudo-gradient normalization-by-participant-count correctness; calibrating
-  the timing/bandwidth model against small local PCCL runs.
+- ✅ **Joiner-stall modeling** — late joiners pay a bandwidth-modeled state fetch (`joiner_stall_time`).
+- ✅ **Real-stack validation** — a `torch.distributed`/gloo DiLoCo harness (`integration/`) runs both
+  policies on real code; the sim's straggler win **reproduces directionally** (see
+  [`integration/results/REPORT.md`](integration/results/REPORT.md)).
+- ✅ **CI gate** — GitHub Actions runs `cargo test`/`clippy`, the determinism proptest, golden-trace
+  diffs, and the Python smoke tests on every push.
+- ⏳ **Deferred** — pseudo-gradient normalization-by-participant-count correctness; sidelined-node
+  re-sync; parameter sweeps, published wheels, and plotting (see [ROADMAP.md](ROADMAP.md)).
 
 See **[ROADMAP.md](ROADMAP.md)** for the mission and the phased plan (calibration + real-PCCL
 validation, rigor/sweeps, adoption, research surface). Design specs and implementation plans for
@@ -164,5 +169,11 @@ shipped work live under [`docs/superpowers/`](docs/superpowers/).
 
 ## License
 
-Dual-licensed under **MIT or Apache-2.0**, at your option (as declared in `Cargo.toml`). Full
-license text files will be added with the first public release.
+Dual-licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option. Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in this work by you, as defined in the Apache-2.0 license, shall be dual-licensed
+as above, without any additional terms or conditions.

@@ -32,44 +32,51 @@ real stacks.
 | Deterministic engine (`churn-core`) + `BaselinePolicy` + CLI + golden traces | ✅ shipped |
 | `StragglerPolicy` (adaptive deadline + quorum/sideline + graduated evict) + A/B harness | ✅ shipped |
 | Python wheel (`churn`) — scenario builders, `run()`/`compare()`, typed results | ✅ shipped |
-| Calibration against real PCCL/gloo runs | ⏳ not started |
-| Directional validation on real `prime-diloco`/`PCCL` | ⏳ not started |
-| CI, published wheels, plotting, docs site | ⏳ not started |
+| Joiner-stall modeling (bandwidth-modeled late-join state fetch) | ✅ shipped |
+| Calibration against real gloo runs + directional validation on a real `torch.distributed` DiLoCo loop | ✅ shipped |
+| CI quality/determinism gate (GitHub Actions) | ✅ shipped |
+| Parameter sweeps, published wheels, plotting, docs site | ⏳ not started |
 
 **Demonstrated in-sim:** on a persistent-straggler scenario, `StragglerPolicy` is ~4.6× faster in
-wall-clock and lifts utilization 0.62 → 0.89 vs. the PRIME-mirroring baseline. This is a *relative,
-in-model* result; grounding it in measured constants is the next milestone.
+wall-clock and lifts utilization 0.62 → 0.89 vs. the PRIME-mirroring baseline.
+
+**Validated on real code:** a `torch.distributed`/gloo DiLoCo loop (`integration/`) runs both policies
+on real 4-process runs; the straggler win **reproduces directionally** (slow rank sidelined then
+evicted, ~1.5× faster), and a calibrated sim predicts the same direction. See
+[`integration/results/REPORT.md`](integration/results/REPORT.md).
 
 ## Roadmap
 
-### v1.1 — Credibility (the critical path)
+### v1.1 — Credibility (the critical path) — ✅ shipped
 The single most important thing: turn "compelling in-sim" into "directionally validated on real code."
-- **Calibration.** Measure inner-step time, heartbeat timing, and shared-state transfer bandwidth
-  from a handful of small local PCCL/gloo runs (CPU, 2–4 processes). Fit the engine's timing/bandwidth
-  model and document the constants (not magic numbers).
-- **Real-PCCL directional bridge** (`integration/`, out of the core wheel/CI). Implement the
-  `StragglerPolicy` decisions in a minimal `prime-diloco`/`PCCL` loop with artificially-slowed
-  workers; confirm the *direction* of the sim's predicted win reproduces. Scope: directional, not
-  absolute-number matching.
-- **Joiner-stall modeling.** Model late-join state-fetch latency via the network model and populate
-  the already-wired `joiner_stall_time` metric.
+- ✅ **Calibration.** Inner-step time and transfer bandwidth measured from small local gloo runs
+  (CPU, 2–4 processes); the engine's per-inner-step timing model is fit to them (constants documented
+  in `integration/`, not magic numbers).
+- ✅ **Real directional bridge** (`integration/`, out of the core wheel/CI). The `StragglerPolicy`
+  decisions are ported into a minimal `torch.distributed`/gloo DiLoCo loop with slowed workers; the
+  *direction* of the sim's predicted win reproduces (see `integration/results/REPORT.md`). Scope:
+  directional, not absolute-number matching. (Real `prime-diloco`/`PCCL` remains gated on upstream
+  packaging — `pccl` is a PyPI placeholder today.)
+- ✅ **Joiner-stall modeling.** Late-join state-fetch latency is modeled via the network model and
+  populates the `joiner_stall_time` metric.
 
 ### v1.2 — Rigor
 Show *where the policy wins and loses*, and harden the testbed.
-- **Parameter sweeps.** worker-count × slowdown-factor × `quorum`/`k` → a map of where
+- ⏳ **Parameter sweeps.** worker-count × slowdown-factor × `quorum`/`k` → a map of where
   `StragglerPolicy` helps, breaks even, or hurts (e.g. an over-aggressive deadline sidelining healthy
   nodes). Publish the map.
-- **Richer scenarios.** Jittery stragglers that actually exercise `median + k·MAD` (not just the
+- ⏳ **Richer scenarios.** Jittery stragglers that actually exercise `median + k·MAD` (not just the
   `min_deadline` floor); end-to-end partition scenarios driven through to eviction; mixed
   crash+straggler+rejoin runs. Grow the committed golden-trace library alongside.
-- **Determinism + quality gate in CI.** GitHub Actions running `cargo test`/`clippy`, the proptest,
+- ✅ **Determinism + quality gate in CI.** GitHub Actions runs `cargo test`/`clippy`, the proptest,
   golden-trace diffs, and the Python smoke tests on every push.
 
 ### v1.3 — Adoption
 Make it trivial to install, trust, and use.
 - Published wheels (PyPI) + cross-platform builds; `cargo` crate publish for `churn-core`.
 - `churn.plot` — optional plotting helpers (arrival/stall timelines, baseline-vs-straggler bars).
-- A docs site / example notebooks; `LICENSE-MIT` + `LICENSE-APACHE`, `CONTRIBUTING`, `CHANGELOG`.
+- A docs site / example notebooks; a `CHANGELOG`. (Dual `LICENSE-APACHE` + `LICENSE-MIT` and
+  `CONTRIBUTING` / `CODE_OF_CONDUCT` are in place.)
 
 ### v2 — Research surface
 Use the testbed to push past the first policy.
