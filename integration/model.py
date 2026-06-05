@@ -47,3 +47,8 @@ def inner_steps(model, batch, h: int, lr: float, slow: bool = False, slow_sleep:
             time.sleep(slow_sleep)
     after = flat_params(model)
     return before - after  # the DiLoCo "outer gradient" (delta to apply via the outer step)
+
+
+def apply_pseudo_grad(model, pseudo_grad, outer_lr: float = 1.0):
+    """Outer step: params <- params - outer_lr * pseudo_grad (pseudo_grad = before - after)."""
+    set_flat_params(model, flat_params(model) - outer_lr * pseudo_grad)
