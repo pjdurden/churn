@@ -15,6 +15,10 @@ def test_baseline_runs_and_records_curve():
     assert res["curve"][0][1] == 0
 
 def test_straggler_runs_and_records_curve():
+    # NOTE: LocalInProc reports synthetic arrival offsets (not wall-clock), so the
+    # straggler sideline/evict path does NOT fire here — this only checks the engine
+    # runs cleanly with the Straggler policy loaded. Real straggler behavior is
+    # exercised by the gloo smoke test (test_gloo_smoke.py).
     res = _run("straggler")
     assert res["policy"] == "straggler"
     assert len(res["curve"]) >= 1

@@ -1,20 +1,21 @@
 from __future__ import annotations
 import itertools
+import threading
 import time
 import torch
 import torch.nn as nn
 from .base import Model
 
+_INIT_LOCK = threading.Lock()
+
 
 class MLPModel(Model):
     def __init__(self, cfg, rank: int):
-        torch.manual_seed(cfg.seed)             # identical init across ranks
         mc = cfg.model
-        self.net = nn.Sequential(
-            nn.Linear(mc.in_dim, mc.hidden),
-            nn.ReLU(),
-            nn.Linear(mc.hidden, mc.out_dim),
-        )
+        with _INIT_LOCK:
+            torch.manual_seed(cfg.seed)      # lock makes seed+construct atomic => identical init across ranks
+            self.net = nn.Sequential(nn.Linear(mc.in_dim, mc.hidden), nn.ReLU(),
+                                     nn.Linear(mc.hidden, mc.out_dim))
         self.cfg, self.rank = cfg, rank
         self._vel = torch.zeros(self.numel())   # outer-optimizer velocity
         # per-rank data shard: different data stream per rank
