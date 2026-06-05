@@ -170,6 +170,7 @@ def _worker(r: int, world_size: int, port: int, entry, cfg, result_list):
     except Exception:
         print(f"[gloo_single_node] rank {r} crashed:")
         traceback.print_exc()
+        raise
 
 
 # ---------------------------------------------------------------------------

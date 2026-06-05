@@ -7,10 +7,12 @@ import matplotlib.pyplot as plt
 def _headline(out):
     return {
         "speedup": round(out["speedup"], 3),
-        "baseline": {"wall_clock": out["baseline"]["wall_clock"],
+        "baseline": {"wall_clock": out["baseline"].get("wall_to_target", out["baseline"]["wall_clock"]),
+                     "total_wall_clock": out["baseline"]["wall_clock"],
                      "final_loss": out["baseline"]["curve"][-1][2] if out["baseline"]["curve"] else None,
                      "reached": out["baseline_reached"], "evictions": out["baseline"].get("evictions", 0)},
-        "straggler": {"wall_clock": out["straggler"]["wall_clock"],
+        "straggler": {"wall_clock": out["straggler"].get("wall_to_target", out["straggler"]["wall_clock"]),
+                      "total_wall_clock": out["straggler"]["wall_clock"],
                       "final_loss": out["straggler"]["curve"][-1][2] if out["straggler"]["curve"] else None,
                       "reached": out["straggler_reached"], "evictions": out["straggler"].get("evictions", 0),
                       "sidelines": out["straggler"].get("sidelines", 0)},
@@ -33,7 +35,7 @@ def write_report(out, outdir):
 
     plt.figure()
     plt.bar(["baseline", "straggler"],
-            [out["baseline"]["wall_clock"], out["straggler"]["wall_clock"]])
+            [hj["baseline"]["wall_clock"], hj["straggler"]["wall_clock"]])
     plt.ylabel("wall-clock to target (s)"); plt.title("Baseline vs StragglerPolicy")
     plt.savefig(outdir / "speedup_bar.png", dpi=120); plt.close()
 
