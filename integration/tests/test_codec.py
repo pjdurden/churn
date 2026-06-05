@@ -10,7 +10,7 @@ def test_apply_roundtrip():
 
 def test_sideline_and_evict_have_zero_payload():
     for flag in (SIDELINE, EVICT):
-        payload = encode_response(flag, torch.zeros(5))
+        payload = encode_response(flag, torch.ones(5))
         f, got = decode_response(payload)
         assert f == flag and torch.count_nonzero(got) == 0
 
