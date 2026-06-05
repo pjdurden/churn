@@ -36,8 +36,7 @@ def run_rank(transport, cfg, policy_name):
             update, sl, ev = _coordinator_step(transport, s, P, pg, policy, members, cfg)
             sidelines += sl
             evictions += ev
-            if update is not None:
-                model.apply_pseudo_grad(update, cfg.outer_lr, cfg.outer_momentum)
+            model.apply_pseudo_grad(update, cfg.outer_lr, cfg.outer_momentum)
             loss = model.eval_loss(model.val_batches(4))
             curve.append((time.perf_counter() - start, s, loss))
         else:
