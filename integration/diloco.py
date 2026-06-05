@@ -5,12 +5,16 @@ Protocol per outer step `s` (tags: pg = 2*s [worker->0], resp = 2*s+1 [0->worker
   - non-coordinator ranks isend `pg` to rank 0, then recv a response tensor
     [flag, update...] (size P+1): flag 1.0 = apply update, 0.0 = sidelined this step,
     -1.0 = evicted (stop).
-  - rank 0 (also a worker) gathers others' `pg` with non-blocking irecv, polls against a
+  - rank 0 (also a worker) gathers others' `pg` with per-rank recv threads, polls against a
     soft deadline (policy), averages participants (incl. itself), and sends each active
     non-coordinator rank its response point-to-point (never a world broadcast).
-A hard wall-clock cap guards every wait so a bug can't hang forever."""
+A hard wall-clock cap guards every wait so a bug can't hang forever.
+
+NOTE: gloo's irecv().is_completed() does NOT reliably flip in this environment — we use
+blocking dist.recv() in background threads + threading.Event polling instead."""
 from __future__ import annotations
 
+import threading
 import time
 
 import torch
@@ -67,9 +71,11 @@ def run_rank(rank: int, cfg: dict, result_list):
         else:
             if rank not in members:
                 break
-            dist.isend(pg, dst=0, tag=_pg_tag(s)).wait()
+            # send pseudo-grad to coordinator (blocking send is fine — coordinator already
+            # posted its recv thread before we get here)
+            dist.send(pg, dst=0, tag=_pg_tag(s))
             resp = torch.empty(P + 1)
-            _recv_capped(resp, src=0, tag=_resp_tag(s), cap=hard_cap)
+            _recv_with_timeout(resp, src=0, tag=_resp_tag(s), cap=hard_cap)
             flag = resp[0].item()
             if flag == 1.0:
                 apply_pseudo_grad(model, resp[1:])
@@ -95,16 +101,29 @@ def run_rank(rank: int, cfg: dict, result_list):
 def _coordinator_step(s, P, own_pg, policy, members, gather_times, hard_cap):
     others = [r for r in members if r != 0]
     bufs = {r: torch.empty(P) for r in others}
-    reqs = {r: dist.irecv(bufs[r], src=r, tag=_pg_tag(s)) for r in others}
+    events = {r: threading.Event() for r in others}
+
+    # start one blocking-recv thread per non-coordinator rank
+    def make_recv_thread(r):
+        def do_recv():
+            dist.recv(bufs[r], src=r, tag=_pg_tag(s))
+            events[r].set()
+        return do_recv
+
+    recv_threads = {r: threading.Thread(target=make_recv_thread(r), daemon=True) for r in others}
+    for t in recv_threads.values():
+        t.start()
+
     t_open = time.perf_counter()
     deadline = policy.step_open(members, now=t_open)
     arrived = [0]
     policy.record_arrival(0, 0.0)
 
+    # poll until all arrived, deadline hit, or hard cap
     while len(arrived) < len(members):
         now = time.perf_counter()
         for r in others:
-            if r not in arrived and reqs[r].is_completed():
+            if r not in arrived and events[r].is_set():
                 arrived.append(r)
                 policy.record_arrival(r, now - t_open)
         if len(arrived) >= len(members):
@@ -113,7 +132,7 @@ def _coordinator_step(s, P, own_pg, policy, members, gather_times, hard_cap):
             break
         if now - t_open >= hard_cap:
             break
-        time.sleep(0.0005)
+        time.sleep(0.001)
     gather_times.append(time.perf_counter() - t_open)
 
     participants, evict = policy.resolve(arrived, members)
@@ -133,37 +152,52 @@ def _coordinator_step(s, P, own_pg, policy, members, gather_times, hard_cap):
     resp_side = torch.cat([torch.tensor([0.0]), torch.zeros(P)])
     resp_evict = torch.cat([torch.tensor([-1.0]), torch.zeros(P)])
     part_set = set(participants)
+    evict_set = set(evict)
     sidelined = 0
     for r in others:
-        if r in evict:
+        if r in evict_set:
             resp = resp_evict
         elif r in part_set:
             resp = resp_apply
         else:
             resp = resp_side
             sidelined += 1
-        dist.isend(resp.contiguous(), dst=r, tag=_resp_tag(s)).wait()
+        dist.send(resp.contiguous(), dst=r, tag=_resp_tag(s))
 
-    # drain any late pseudo-grads from sidelined ranks so they don't linger
-    cap = time.perf_counter() + hard_cap
+    # drain any late pseudo-grads from sidelined/not-yet-arrived ranks so they don't
+    # interfere with future steps; evicted ranks also need to send once more (they do)
+    drain_deadline = time.perf_counter() + hard_cap
     for r in others:
-        if r in evict:
-            continue
-        while not reqs[r].is_completed() and time.perf_counter() < cap:
-            time.sleep(0.0005)
-    for r in evict:
+        if not events[r].is_set():
+            remaining = max(0.0, drain_deadline - time.perf_counter())
+            recv_threads[r].join(timeout=remaining)
+
+    for r in evict_set:
         if r in members:
             members.remove(r)
     return update, sidelined, len(evict)
 
 
-def _recv_capped(tensor, src, tag, cap):
-    req = dist.irecv(tensor, src=src, tag=tag)
-    deadline = time.perf_counter() + cap
-    while not req.is_completed():
-        if time.perf_counter() > deadline:
-            raise TimeoutError(f"recv from {src} tag {tag} exceeded {cap}s")
-        time.sleep(0.0005)
+def _recv_with_timeout(tensor, src, tag, cap):
+    """Blocking recv in a background thread, waited on with a hard cap."""
+    done = threading.Event()
+    error = [None]
+
+    def do_recv():
+        try:
+            dist.recv(tensor, src=src, tag=tag)
+        except Exception as e:
+            error[0] = e
+        finally:
+            done.set()
+
+    t = threading.Thread(target=do_recv, daemon=True)
+    t.start()
+    completed = done.wait(timeout=cap)
+    if error[0] is not None:
+        raise error[0]
+    if not completed:
+        raise TimeoutError(f"recv from {src} tag {tag} exceeded {cap}s")
 
 
 def _median(xs):

@@ -23,7 +23,7 @@ def default_cfg(world_size=4, outer_steps=8, slow_rank=3, slow_sleep=0.05, port=
         "seed": 42,
         "hard_cap": 30.0,           # seconds; guards every wait
         "port": port,
-        "straggler": {"k": 3.0, "quorum": 0.75, "max_sidelines": 3, "history": 8, "min_deadline": 0.0},
+        "straggler": {"k": 3.0, "quorum": 0.6, "max_sidelines": 3, "history": 8, "min_deadline": 0.0},
     }
 
 
