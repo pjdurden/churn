@@ -24,6 +24,8 @@ def run_ab(cfg):
     strag = run("straggler")
     t_base, base_ok = _time_to_target(base, cfg.target_loss)
     t_strag, strag_ok = _time_to_target(strag, cfg.target_loss)
+    base["wall_to_target"] = t_base
+    strag["wall_to_target"] = t_strag
     return {
         "baseline": base, "straggler": strag,
         "baseline_reached": base_ok, "straggler_reached": strag_ok,
