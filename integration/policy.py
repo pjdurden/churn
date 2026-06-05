@@ -32,6 +32,10 @@ class Baseline:
     def record_arrival(self, rank, offset):
         pass
 
+    def quorum_met(self, arrived, members):
+        """Pure predicate: would a resolve succeed now? Baseline needs everyone."""
+        return bool(members) and len(arrived) >= len(members)
+
     def resolve(self, arrived, members):
         if members and len(arrived) >= len(members):
             return sorted(arrived), []
@@ -66,6 +70,10 @@ class Straggler:
 
     def record_arrival(self, rank, offset):
         self.round_offsets.append(offset)
+
+    def quorum_met(self, arrived, members):
+        """Pure predicate (no side effects): is the quorum fraction satisfied?"""
+        return bool(members) and len(arrived) >= math.ceil(self.quorum * len(members))
 
     def resolve(self, arrived, members):
         need = math.ceil(self.quorum * len(members))

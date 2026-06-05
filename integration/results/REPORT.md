@@ -4,20 +4,20 @@
 
 | policy | wall-clock (s) | sidelines | evictions |
 |--------|---------------:|----------:|----------:|
-| baseline  | 3.99 | 0 | 0 |
-| straggler | 2.66 | 5 | 1 |
+| baseline  | 3.66 | 0 | 0 |
+| straggler | 2.78 | 4 | 1 |
 
-Real direction: **straggler_faster** (speedup 1.50x).
+Real direction: **straggler_faster** (speedup 1.32x).
 
 ## Calibrated simulator (constants fitted from the real run)
 
-Constants: fast inner-step ≈ 19915 µs, slow factor ≈ 4x,
-param bytes = 2704, gather ≈ 235621 µs.
+Constants: fast inner-step ≈ 4288 µs, slow factor ≈ 13x,
+param bytes = 2704, gather ≈ 258409 µs.
 
 | policy | sim wall-clock (µs) |
 |--------|--------------------:|
-| baseline  | 3149887 |
-| straggler | 1058815 |
+| baseline  | 2201536 |
+| straggler | 400579 |
 
 Sim direction: **straggler_faster**.
 

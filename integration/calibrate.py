@@ -71,8 +71,14 @@ def sim_ab(scenario):
         cwd=REPO, capture_output=True, text=True,
     )
     os.unlink(path)
-    # --compare prints baseline/straggler/delta metrics JSON on stderr
+    # Surface a cargo failure (or unexpected output) with context, instead of a cryptic
+    # IndexError/JSONDecodeError from parsing markers that aren't there.
     err = proc.stderr
+    if proc.returncode != 0 or "=== baseline ===" not in err or "=== straggler ===" not in err:
+        raise RuntimeError(
+            f"`run-scenario --compare` failed (returncode {proc.returncode}).\n"
+            f"--- stderr tail ---\n{err[-1500:]}\n--- stdout tail ---\n{proc.stdout[-500:]}"
+        )
     base = json.loads(err.split("=== baseline ===")[1].split("=== straggler ===")[0])
     strag = json.loads(err.split("=== straggler ===")[1].split("=== delta ===")[0])
     return base, strag
