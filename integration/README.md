@@ -66,9 +66,12 @@ engine would be required to plug them in.
 
     cd integration && PYTHONPATH=. python -m churn_bench scenarios/headline.json --out results/
 
-The headline run trains a 6-layer nanoGPT (~85M params in the default config) to a target
-validation loss of 1.8. It needs a rented single-GPU node to complete in minutes; on CPU it
-takes several hours. On first run it downloads TinyShakespeare (~1 MB) to `integration/.data/`.
+The headline run trains a 6-layer nanoGPT to a target validation loss of 1.8. The nanoGPT model
+**automatically uses CUDA when available** (the model and training batches move to the GPU; the
+pseudo-gradients exchanged over the gloo collective stay on CPU, since gloo is a CPU backend), so on
+a rented single-GPU node it completes in minutes. It also runs on CPU with no changes, just much
+slower (several hours). On first run it downloads TinyShakespeare (~1 MB, SHA-256 verified) to
+`integration/.data/`.
 Output artifacts — `headline.json`, `REPORT.md`, and loss-curve plots — are written to
 `results/`.
 
