@@ -1,8 +1,8 @@
 {
   "constants": {
-    "fast_inner_step_us": 40418,
-    "slow_factor": 2,
-    "gather_us": 267082,
+    "fast_inner_step_us": 19915,
+    "slow_factor": 4,
+    "gather_us": 235621,
     "param_bytes": 2704
   },
   "scenario": {
@@ -11,25 +11,25 @@
       {
         "id": 0,
         "join_at": 0,
-        "inner_step_mean": 40418,
+        "inner_step_mean": 19915,
         "inner_step_jitter": 0
       },
       {
         "id": 1,
         "join_at": 0,
-        "inner_step_mean": 40418,
+        "inner_step_mean": 19915,
         "inner_step_jitter": 0
       },
       {
         "id": 2,
         "join_at": 0,
-        "inner_step_mean": 40418,
+        "inner_step_mean": 19915,
         "inner_step_jitter": 0
       },
       {
         "id": 3,
         "join_at": 0,
-        "inner_step_mean": 40418,
+        "inner_step_mean": 19915,
         "inner_step_jitter": 0
       }
     ],
@@ -38,7 +38,7 @@
         "op": "Slow",
         "id": 3,
         "at": 0,
-        "factor": 2
+        "factor": 4
       }
     ],
     "inner_steps": 5,
@@ -53,9 +53,9 @@
   "real": {
     "baseline": {
       "policy": "baseline",
-      "wall_clock": 4.029884310963098,
-      "inner_step_median": 0.04041764448629692,
-      "gather_median": 0.2670815995079465,
+      "wall_clock": 3.992206551018171,
+      "inner_step_median": 0.09957549948012456,
+      "gather_median": 0.2356212454906199,
       "sidelines": 0,
       "evictions": 0,
       "param_count": 676,
@@ -63,10 +63,10 @@
     },
     "straggler": {
       "policy": "straggler",
-      "wall_clock": 2.9422516640042886,
-      "inner_step_median": 0.009198707499308512,
-      "gather_median": 0.005230571987340227,
-      "sidelines": 4,
+      "wall_clock": 2.6582785909995437,
+      "inner_step_median": 0.016910519974771887,
+      "gather_median": 0.003959934983868152,
+      "sidelines": 5,
       "evictions": 1,
       "param_count": 676,
       "outer_steps": 8
@@ -96,19 +96,19 @@
   },
   "sim": {
     "baseline": {
-      "wall_clock": 3216254,
+      "wall_clock": 3149887,
       "outer_steps_completed": 8,
-      "compute_busy_time": 8245272,
-      "straggler_stall_time": 1576302,
+      "compute_busy_time": 5655860,
+      "straggler_stall_time": 2330055,
       "joiner_stall_time": 0,
       "evictions": 0,
       "sidelines": 0
     },
     "straggler": {
-      "wall_clock": 1801627,
+      "wall_clock": 1058815,
       "outer_steps_completed": 8,
-      "compute_busy_time": 6062700,
-      "straggler_stall_time": 161675,
+      "compute_busy_time": 3266060,
+      "straggler_stall_time": 238983,
       "joiner_stall_time": 0,
       "evictions": 1,
       "sidelines": 2

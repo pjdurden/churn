@@ -19,8 +19,11 @@ def derive_constants(out):
     """Map measured seconds -> sim integer microseconds. Coarse fit (documented)."""
     cfg = out["cfg"]
     b = out["baseline"]
-    fast_inner_us = max(1, round(b["inner_step_median"] * 1e6))   # per inner step, fast rank
-    # the slowed rank does +slow_sleep per inner step -> factor over the fast mean
+    H = cfg["H"]
+    # `inner_step_median` is the wall time for ALL H inner steps of one outer step;
+    # the sim's `inner_step_mean` is PER single inner step, so divide by H.
+    fast_inner_us = max(1, round(b["inner_step_median"] / H * 1e6))   # per single inner step, fast rank
+    # the slowed rank sleeps +slow_sleep per inner step -> factor over the per-step fast mean
     slow_extra_us = round(cfg["slow_sleep"] * 1e6)
     slow_factor = max(2, round((fast_inner_us + slow_extra_us) / fast_inner_us))
     gather_us = max(1, round(b["gather_median"] * 1e6))
