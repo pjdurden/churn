@@ -62,9 +62,11 @@ engine would be required to plug them in.
 
     cd integration && PYTHONPATH=. python -m churn_bench scenarios/smoke.json --out results/
 
-**Headline nanoGPT A/B:**
+**Headline nanoGPT A/B** (turnkey on a rented GPU — see [`RUNBOOK.md`](RUNBOOK.md)):
 
-    cd integration && PYTHONPATH=. python -m churn_bench scenarios/headline.json --out results/
+    bash integration/run_headline.sh        # venv + deps + run + sanity-check
+    # or manually:
+    cd integration && PYTHONPATH=. python -m churn_bench scenarios/headline.json --out results/headline/
 
 The headline run trains a 6-layer nanoGPT to a target validation loss of 1.8. The nanoGPT model
 **automatically uses CUDA when available** (the model and training batches move to the GPU; the
