@@ -1,5 +1,7 @@
 # churn
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.20574905.svg)](https://doi.org/10.5281/zenodo.20574905)
+
 A deterministic, zero-GPU discrete-event **simulator of elastic-membership DiLoCo-style training** —
 plus a **straggler-aware membership policy** that handles the slow-but-alive nodes existing
 decentralized-training stacks don't.
@@ -166,6 +168,22 @@ pathology that the straggler policy avoids).
 See **[ROADMAP.md](ROADMAP.md)** for the mission and the phased plan (calibration + real-PCCL
 validation, rigor/sweeps, adoption, research surface). Design specs and implementation plans for
 shipped work live under [`docs/superpowers/`](docs/superpowers/).
+
+## Citation
+
+If you use churn or its straggler policy, please cite the accompanying paper
+(archived on Zenodo, DOI [10.5281/zenodo.20574905](https://doi.org/10.5281/zenodo.20574905)):
+
+```bibtex
+@misc{chittori2026stragglerpolicy,
+  author    = {Chittori, Prajjwal},
+  title     = {{StragglerPolicy: Straggler-Aware Elastic Membership for Decentralized Training}},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.20574905},
+  url       = {https://doi.org/10.5281/zenodo.20574905}
+}
+```
 
 ## License
 
