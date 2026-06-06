@@ -1,0 +1,483 @@
+\documentclass[10pt,twocolumn]{article}
+
+% ---------------------------------------------------------------------------
+% StragglerPolicy: Straggler-Aware Membership for Decentralized Training
+% arXiv preprint (cs.DC / cs.LG)
+% ---------------------------------------------------------------------------
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=0.85in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,automata}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\setlength{\columnsep}{0.28in}
+
+\title{\textbf{StragglerPolicy: Straggler-Aware Elastic Membership\\
+for Decentralized Training}}
+
+\author{%
+  Prajjwal Chittori\\
+  \texttt{github.com/pjdurden/churn}%
+}
+\date{June 2026}
+
+% ---------------------------------------------------------------------------
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Decentralized training methods such as DiLoCo make low-communication
+language-model training over commodity, geographically distributed hardware
+practical, and production stacks (e.g.\ Prime Intellect's
+\texttt{prime-diloco}/\texttt{PCCL}) already tolerate \emph{dead} nodes through
+heartbeat eviction and elastic join/leave. They do not, however, handle the
+\emph{slow-but-alive} straggler: a single node running at a fraction of peer
+throughput stalls every synchronous outer step, because the barrier waits for
+everyone. We present \textbf{StragglerPolicy}, a membership policy that adds an
+adaptive per-round soft deadline ($\mathrm{median}+k\!\cdot\!\mathrm{MAD}$ over a
+rolling arrival-offset history), a partial-participation quorum with sidelining,
+and a graduated slow-node response (transient slow $\rightarrow$ rejoin;
+persistently slow $\rightarrow$ evict). On a persistent-straggler scenario (four
+workers, one $10\times$ slow), StragglerPolicy is \textbf{$4.59\times$ faster}
+than a faithful PRIME/PCCL-style baseline \emph{in a deterministic discrete-event
+simulator}, raising worker utilization from $0.62$ to $0.89$. To establish that
+this is not a simulation artifact, we re-run both policies unchanged on a real
+\texttt{torch.distributed}/gloo DiLoCo loop; the straggler win
+\emph{reproduces directionally} ($1.32\times$ faster on real code, slow rank
+sidelined four times then evicted), and a sim calibrated to the real run's
+constants predicts the same ordering. We are explicit about the gap between the
+simulator's relative speedup and the absolute speedup observed on real
+hardware, and frame the simulator as a tool for \emph{relative} comparison of
+membership policies rather than an absolute-throughput predictor. The simulator,
+policy, and validation harness are open source.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+% ===========================================================================
+
+Training large models no longer requires a single tightly-coupled cluster.
+\emph{Local-SGD}-style methods---each worker takes many local optimizer steps
+between infrequent synchronizations---cut communication by orders of magnitude
+and make training over heterogeneous, internet-connected, even volunteer
+hardware viable. \emph{DiLoCo}~\cite{douillard2023diloco} is the canonical
+modern instance: an inner optimizer runs $H$ local steps, then an outer
+optimizer aggregates the resulting pseudo-gradients across workers. Production
+decentralized-training stacks built on this idea---most visibly Prime
+Intellect's \texttt{prime-diloco} and its \texttt{PCCL} collective
+library~\cite{jaghouar2024opendiloco}---add the operational machinery a public
+swarm needs: heartbeat-based eviction of crashed nodes, elastic join and leave,
+and mid-training onboarding of new peers.
+
+These systems treat membership as binary: a node is either \emph{alive} (a full
+participant) or \emph{dead} (evicted). The synchronous outer step then waits for
+every live member. This is exactly the right model for crashes, network drops,
+and preemptions. It is the wrong model for the \textbf{straggler}: a node that is
+alive, reachable, and heartbeating, but computing its $H$ inner steps at a
+fraction of peer throughput---because it drew a weaker GPU, is thermally
+throttled, is sharing a host, or sits behind a congested link. Under a
+wait-for-everyone barrier, one $10\times$-slow worker makes \emph{every} outer
+step $10\times$ slower for the \emph{entire} swarm. The straggler is too alive to
+evict (it never misses a heartbeat) and too slow to wait for.
+
+Two gaps follow. First, the \emph{policy} gap: there is no adaptive deadline, no
+partial-participation outer step, and no graduated response that distinguishes a
+node having one bad round from a node that is persistently slow. Second, a
+\emph{tooling} gap: reproducing a straggler, a partition, or a crash
+mid-collective to study such policies normally requires real GPUs and is
+non-deterministic, so policy bugs are hard to isolate and results are hard to
+reproduce.
+
+This paper addresses the policy gap, and builds the tool needed to do so
+rigorously. Our contributions:
+
+\begin{itemize}
+  \item \textbf{StragglerPolicy} (Section~\ref{sec:policy}): an elastic-membership
+    policy combining an adaptive per-round soft deadline
+    ($\mathrm{median}+k\!\cdot\!\mathrm{MAD}$ over recent arrival offsets, robust
+    to the slow outlier), a partial-participation quorum that resolves a round
+    with a configurable fraction of members and sidelines the rest, and a
+    graduated response that evicts a node only after it is sidelined for
+    $M$ consecutive rounds.
+  \item A \textbf{deterministic discrete-event simulator}
+    (Section~\ref{sec:method}) of elastic-membership DiLoCo that models time,
+    membership, and coordination---but not tensor math---behind a single
+    pluggable \emph{policy} seam, so the baseline and StragglerPolicy run the
+    \emph{identical} scenario and seed and differ only in their decisions.
+  \item A \textbf{headline result and a real-code validation}
+    (Section~\ref{sec:results}): $4.59\times$ speedup in simulation, and a
+    directional reproduction ($1.32\times$) on an actual
+    \texttt{torch.distributed}/gloo DiLoCo loop running both policies unchanged.
+\end{itemize}
+
+We are deliberate about evidentiary boundaries. The $4.59\times$ headline is a
+\emph{simulator} number and is labeled as such everywhere it appears; the
+contribution we stand behind unconditionally is that the policy's win is real
+and reproduces in direction on real code, with the magnitude depending on the
+deployment's compute/communication ratio.
+
+% ===========================================================================
+\section{Background and Related Work}
+% ===========================================================================
+
+\paragraph{Local-SGD and DiLoCo.} Communication-efficient distributed
+optimization reduces synchronization frequency rather than message
+size. Local SGD~\cite{stich2019localsgd} and FedAvg~\cite{mcmahan2017fedavg}
+established that taking $H>1$ local steps between averaging rounds converges
+while communicating $H\times$ less. DiLoCo~\cite{douillard2023diloco} pairs an
+inner optimizer (e.g.\ AdamW for the local steps) with an outer optimizer (e.g.\
+Nesterov momentum over the accumulated pseudo-gradient), and is the
+substrate decentralized stacks build on. OpenDiLoCo and the INTELLECT
+runs~\cite{jaghouar2024opendiloco} demonstrate this at scale over the public
+internet, including elastic membership and fault tolerance.
+
+\paragraph{Straggler mitigation in classical distributed SGD.} The straggler is
+a long-studied problem in \emph{tightly-coupled} synchronous training.
+Asynchronous parameter servers~\cite{dean2012distbelief,recht2011hogwild} remove
+the barrier entirely at the cost of gradient staleness. Stale-synchronous
+parallelism~\cite{ho2013ssp} bounds that staleness with a window. Backup
+workers~\cite{chen2016revisiting} provision $n{+}b$ workers and proceed once the
+first $n$ gradients arrive. Coding-theoretic schemes such as gradient
+coding~\cite{tandon2017gradientcoding} add redundancy so a fixed number of
+stragglers can be ignored exactly. These target per-\emph{minibatch}
+synchronization inside a datacenter, where a round is milliseconds and workers
+are interchangeable. The decentralized, low-communication regime is different: a
+``round'' is $H$ inner steps (seconds to minutes), workers carry distinct
+local state, and the failure unit is \emph{membership} (who participates in the
+outer step), not a gradient shard. StragglerPolicy adapts the spirit of
+partial-participation and backup-worker ideas to elastic \emph{membership}
+decisions in this regime.
+
+\paragraph{What is missing.} Production decentralized stacks handle the
+dead/alive boundary well but resolve the outer step only on full membership, so
+a persistently slow member is paid for on every round until---if ever---it
+crashes. There is no soft deadline, no partial-participation outer step, and no
+mechanism to graduate a chronically slow node out of membership without a hard
+fault. That middle---``alive but slow''---is the gap this work fills.
+
+% ===========================================================================
+\section{The StragglerPolicy}
+\label{sec:policy}
+% ===========================================================================
+
+\subsection{The policy seam}
+
+The engine drives the DiLoCo round loop and owns the clock, membership, network,
+event queue, and trace; a \emph{policy} owns only the round decisions and is
+consulted through four callbacks. This separation is what makes a controlled A/B
+possible: both policies see the identical event stream and differ \emph{only} in
+the decisions they return.
+
+\begin{itemize}
+  \item \textbf{\texttt{on\_barrier\_open}$(m, t)$}: all current members have
+    finished their inner steps; return this round's soft deadline (or
+    \emph{none}, meaning ``wait for full membership'').
+  \item \textbf{\texttt{on\_member\_arrived}$(id, t)$}: a member reached the open
+    barrier; record its arrival.
+  \item \textbf{\texttt{on\_heartbeat\_miss}$(id)$}: a member crossed the
+    heartbeat-miss threshold; both policies evict (a genuine death).
+  \item \textbf{\texttt{on\_deadline}$(\text{arrived}, m)$}: the soft deadline
+    fired; decide whether to \emph{resolve} the round (and with whom, evicting
+    whom) or to keep \emph{waiting}.
+\end{itemize}
+
+The \textbf{baseline} mirrors current practice: \texttt{on\_barrier\_open}
+returns \emph{no} deadline (wait indefinitely for everyone),
+\texttt{on\_heartbeat\_miss} evicts, and \texttt{on\_deadline} resolves only once
+every member has arrived---never sidelining, never evicting a live node. A
+straggler therefore blocks each round until it finishes.
+
+\subsection{Adaptive deadline: $\mathrm{median}+k\!\cdot\!\mathrm{MAD}$}
+
+StragglerPolicy sets a per-round soft deadline from the recent distribution of
+\emph{arrival offsets}---how long after the barrier opened each member arrived.
+It keeps a rolling history of the last $W$ rounds' offsets and estimates the
+deadline offset as
+\begin{equation}
+  \Delta \;=\; \max\!\Big(\,d_{\min},\;
+    \operatorname{med}(X) + \big\lfloor k\cdot \operatorname{med}\big(|X-\operatorname{med}(X)|\big)\big\rceil\Big),
+  \label{eq:deadline}
+\end{equation}
+where $X$ is the flattened history of offsets, $\operatorname{med}$ is the
+median, the inner term is the median absolute deviation (MAD), $k$ is a tunable
+multiplier, and $d_{\min}$ floors the offset so it is always positive. The
+deadline for the round is $t_{\text{open}}+\Delta$. We use the
+median/MAD rather than mean/standard deviation precisely because the straggler is
+a heavy outlier: the median and MAD are robust to it, so the deadline tracks the
+\emph{healthy} cohort's arrival spread and does not get dragged out by the slow
+node it is meant to exclude. On a cold start (no history yet), the policy returns
+no deadline and waits for full membership, accumulating the first round's offsets
+to seed the estimator. Integer arithmetic throughout keeps the estimate
+deterministic across platforms.
+
+\subsection{Quorum, sidelining, and graduated eviction}
+
+When the deadline fires, the policy resolves the round only if a quorum has
+arrived. Let $q\in(0,1]$ be the quorum fraction and $|m|$ the current membership
+size; the round needs $\lceil q\,|m|\rceil$ arrivals. If fewer have arrived, the
+policy \emph{waits} (and keeps accumulating arrivals), so a transient
+slow-everywhere round does not resolve on a too-thin participant set. Once quorum
+is met, the round resolves with exactly the arrived members as participants; the
+absent members are \emph{sidelined} for this round only---kept in membership,
+excluded from this outer step. The engine derives the sidelined set as
+$\text{membership}-\text{participants}-\text{evicted}$.
+
+Sidelining alone would let a chronically slow node be carried indefinitely, paid
+for in coordination overhead every round. StragglerPolicy therefore graduates the
+response: each member keeps a count of \emph{consecutive} sidelines. A timely
+arrival resets that count to zero (a node that was slow for one round and
+recovered is fully forgiven). A node sidelined for $M$ consecutive rounds is
+\emph{evicted}---reclassified from ``slow'' to ``not worth waiting for'' and
+removed from membership, exactly as a dead node would be. Algorithm~\ref{alg:resolve}
+gives the resolution step; Figure~\ref{fig:fsm} shows the resulting per-node
+state machine.
+
+\begin{algorithm}[t]
+\caption{Deadline resolution (per outer round)}
+\label{alg:resolve}
+\begin{algorithmic}[1]
+\Require arrived set $A$, membership $m$, quorum $q$, sideline cap $M$
+\Statex \textbf{state:} per-node consecutive-sideline counts $c[\cdot]$
+\State $\text{need} \gets \lceil q \cdot |m| \rceil$
+\If{$|m|=0$ \textbf{ or } $|A| < \text{need}$}
+  \State \Return \textsc{Wait} \Comment{quorum not met}
+\EndIf
+\State fold this round's offsets into the rolling history
+\State $\text{evict} \gets \emptyset$
+\For{each $id \in m$ (sorted, deterministic)}
+  \If{$id \in A$}
+    \State $c[id] \gets 0$ \Comment{timely: forgive}
+  \Else
+    \State $c[id] \gets c[id] + 1$
+    \If{$c[id] \ge M$}
+      \State $\text{evict} \gets \text{evict} \cup \{id\}$;\; reset $c[id]$
+    \EndIf
+  \EndIf
+\EndFor
+\State \Return \textsc{Resolve}(\,participants${=}A$, evict$)$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[->,>=Stealth,node distance=1.9cm and 1.7cm,
+   nd/.style={draw,rounded corners,minimum height=0.7cm,minimum width=1.4cm,
+              font=\small,align=center}]
+  \node[nd] (A) {Active};
+  \node[nd,right=of A] (S) {Sidelined};
+  \node[nd,right=of S,fill=red!12] (E) {Evicted};
+  \draw (A) edge[loop above] node[font=\scriptsize,align=center] {arrives\\$\le$ deadline} (A);
+  \draw (A) edge[bend left=18] node[above,font=\scriptsize] {misses} (S);
+  \draw (S) edge[bend left=18] node[below,font=\scriptsize] {arrives (reset)} (A);
+  \draw (S) edge[loop above] node[font=\scriptsize] {$c<M$} (S);
+  \draw (S) edge node[above,font=\scriptsize] {$c\ge M$} (E);
+  \draw (A) edge[bend right=42] node[below,font=\scriptsize] {heartbeat miss} (E);
+\end{tikzpicture}
+\caption{Per-node membership state machine. A node leaves \textsc{Active} only by
+missing the soft deadline (transient: it returns on its next timely arrival,
+resetting the counter) or by a hard heartbeat miss (a death). Eviction by
+sidelining requires $M$ \emph{consecutive} misses.}
+\label{fig:fsm}
+\end{figure}
+
+\noindent The default configuration is $k=3$, $q=0.75$, $M=3$, history
+$W=8$ rounds, $d_{\min}=1\,\mu s$. Scenarios are policy-agnostic; the harness
+supplies the configuration, so the same scenario can be swept across
+$(k,q,M)$ without editing the workload.
+
+% ===========================================================================
+\section{Evaluation Methodology}
+\label{sec:method}
+% ===========================================================================
+
+\subsection{A deterministic discrete-event model}
+
+We evaluate policies in a purpose-built simulator with one design commitment: it
+models \emph{time, membership, and coordination, not tensors}. There is no
+gradient math and no GPU. A worker is a state machine that consumes simulated
+microseconds to complete $H$ inner steps and to gather/scatter a fixed
+\texttt{state\_bytes} payload over a modeled network (base latency plus a
+bandwidth term); the engine advances a single logical clock through a
+$(\text{time},\text{sequence})$-ordered event queue, and \emph{all} randomness is
+drawn from a seeded \texttt{ChaCha8Rng}. The consequence is strict determinism:
+the same seed and scenario produce a \textbf{byte-identical} event trace, a
+property enforced by a test and by committed golden traces. Determinism is not a
+convenience here---it is what licenses a clean A/B, since any difference between
+two runs is attributable entirely to the policy.
+
+\subsection{Relative truth before absolute truth}
+
+Because the model omits tensor computation, it cannot and does not claim to
+predict absolute wall-clock throughput. Its outputs are meaningful as
+\emph{A/B deltas} on identical seeds: how much does swapping the policy change
+time-to-target, utilization, and the count of sidelines/evictions, holding the
+workload fixed? We treat absolute numbers as earned only through calibration and
+validation against real code (Section~\ref{sec:real}), and we report the
+simulator's headline as a \emph{relative} speedup, not an absolute throughput
+claim. This is a deliberate scoping decision, not a hedge after the fact: a
+zero-tensor model is the right altitude for studying \emph{membership} policy
+logic exhaustively and reproducibly, and the wrong altitude for predicting
+FLOP-bound throughput.
+
+\subsection{Scenario}
+
+The headline scenario (\texttt{persistent\_straggler}) is four workers with
+identical $1000\,\mu s$ inner-step means (no jitter), running $H=2$ inner steps
+per outer step toward a target of $5$ completed outer steps. At $t=0$, worker~3
+is injected with a $10\times$ slowdown that persists for the whole run. Both
+policies run this exact scenario under seed $42$; the only difference is the
+policy.
+
+% ===========================================================================
+\section{Results}
+\label{sec:results}
+% ===========================================================================
+
+\subsection{Headline: $4.59\times$ in simulation}
+
+Table~\ref{tab:headline} reports the A/B. The baseline blocks on worker~3 every
+outer step: each round costs roughly the slow worker's inflated inner-step time,
+so all four workers spend most of the run idle at the barrier (utilization
+$0.62$). StragglerPolicy's deadline fires while worker~3 is still computing; the
+healthy three meet quorum and the round resolves without it. Worker~3 is
+sidelined on successive rounds and, on reaching the sideline cap, evicted---after
+which the swarm runs unobstructed at three-worker full speed. The net effect is a
+\textbf{$4.59\times$} reduction in wall-clock to target and utilization up to
+$0.89$.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrr}
+\toprule
+metric (simulation) & baseline & StragglerPolicy \\
+\midrule
+wall-clock ($\mu s$) & $92{,}050$ & $20{,}053$ \\
+utilization          & $0.62$     & $0.89$ \\
+sidelines            & $0$        & $2$ \\
+evictions            & $0$        & $1$ \\
+\midrule
+\textbf{speedup}     &            & \textbf{$4.59\times$} \\
+\bottomrule
+\end{tabular}
+\caption{Headline A/B on \texttt{persistent\_straggler} (4 workers, one
+$10\times$ slow), \emph{in the deterministic simulator}, seed $42$. Same
+scenario, same seed, policy is the only difference.}
+\label{tab:headline}
+\end{table}
+
+\subsection{Real-code validation}
+\label{sec:real}
+
+A simulator result is only as trustworthy as its bridge to real code. We built a
+\texttt{torch.distributed}/gloo DiLoCo harness that implements the same
+inner/outer loop and the same membership callbacks against real collectives, and
+ran \emph{both policies unchanged} on a four-process job with one rank slowed by
+an injected $+0.05\,s$ per inner step over $8$ outer steps. Table~\ref{tab:real}
+reports the outcome.
+
+\begin{table}[t]
+\centering
+\small
+\begin{tabular}{lrrr}
+\toprule
+policy & wall-clock (s) & sidelines & evictions \\
+\midrule
+baseline        & $3.66$ & $0$ & $0$ \\
+StragglerPolicy & $2.78$ & $4$ & $1$ \\
+\bottomrule
+\end{tabular}
+\caption{Real \texttt{torch.distributed}/gloo run (4 processes, one rank slowed
+$+0.05\,s$/inner-step, $8$ outer steps). The straggler win reproduces:
+$1.32\times$ faster, slow rank sidelined four times then evicted.}
+\label{tab:real}
+\end{table}
+
+The win reproduces in direction: StragglerPolicy is $1.32\times$ faster on real
+code, and---exactly as the policy intends---the slow rank is sidelined repeatedly
+and then evicted, while the baseline carries it for the full run. Calibrating the
+simulator to the constants measured from this real run (fast inner-step
+$\approx 4288\,\mu s$, slow factor $\approx 13\times$, gather $\approx 258{,}409\,\mu s$,
+parameter payload $2704$ bytes) reproduces the same \emph{ordering}---baseline
+slower, StragglerPolicy faster---confirming the policy logic, not the absolute
+magnitude, is what the simulator captures.
+
+\subsection{Reading the gap honestly}
+
+The simulator's $4.59\times$ (and the calibrated sim's even larger margin on the
+real run's constants) is much wider than the $1.32\times$ measured on gloo, and
+the reason is structural rather than a modeling error. The real run is small: a
+tiny MLP over only $8$ outer steps on CPU collectives, where fixed per-round
+overheads (gloo setup, a one-time framework warm-up absorbed by whichever policy
+runs first, gather latency that dwarfs the MLP's compute) compress the achievable
+speedup. The simulator's headline scenario isolates the straggler effect from
+those fixed costs, so it reports the speedup the \emph{coordination} change
+buys in the limit. The honest summary is therefore directional: the straggler
+policy is faster, by an amount that grows as the slow node's wasted-wait share of
+the round grows---negligible when fixed overheads dominate, large when compute
+dominates and the straggler is severe. We make the absolute-magnitude claim only
+where we can measure it, and we report the simulator number as a relative,
+in-simulation result.
+
+% ===========================================================================
+\section{Limitations and Threats to Validity}
+% ===========================================================================
+
+We state the boundaries plainly. \textbf{(1) No tensor math.} The simulator
+models coordination and time, not computation or convergence; it cannot speak to
+whether partial-participation outer steps change final model quality, only to
+their effect on round timing and membership. Whether dropping a participant each
+round (and renormalizing the pseudo-gradient by participant count) affects
+convergence is a real question this model does not answer, and we flag it as the
+most important open item for the policy's deployment. \textbf{(2) Small real
+validation.} The gloo bridge establishes \emph{directional} agreement on a small
+MLP over few steps; it is not a full-scale language-model run, and the
+$1.32\times$ should be read as ``the win is real and reproduces,'' not as the
+production speedup. A full nanoGPT-to-convergence run on a GPU---scaffolded and
+documented in the repository but not executed here---would tighten the absolute
+number. \textbf{(3) Parameter sensitivity.} The deadline ($k$), quorum ($q$),
+and sideline cap ($M$) trade swarm progress against premature eviction; we report
+one configuration and have not yet mapped the failure surface (e.g.\ a quorum so
+low it evicts a node merely having a bad network minute). \textbf{(4) Adversarial
+and partition cases.} The policy assumes slowness is benign; Byzantine slow nodes
+and the interaction with network partitions are out of scope here.
+
+% ===========================================================================
+\section{Conclusion and Future Work}
+% ===========================================================================
+
+Decentralized training has solved the dead node and left the slow-but-alive node
+on the table. StragglerPolicy fills that gap with three coordinated mechanisms---a
+robust adaptive deadline, a partial-participation quorum, and graduated eviction---and
+the result is a $4.59\times$ speedup in a deterministic simulator whose win
+reproduces in direction ($1.32\times$) on real \texttt{torch.distributed}/gloo
+code. We argued that a zero-tensor, strictly deterministic simulator is the right
+instrument for studying membership-policy logic, precisely because it makes the
+A/B clean and reproducible, and we were explicit about where its relative numbers
+must defer to real-hardware measurement.
+
+Three directions follow. First, a \textbf{parameter sweep} over worker count,
+slowdown factor, and $(k,q,M)$ to produce a failure-mode map---when the policy
+helps, and when an aggressive quorum evicts a node it should have waited for.
+Second, \textbf{richer scenarios}: jittery (not just persistent) stragglers that
+exercise the MAD term, and end-to-end network partitions. Third, a
+\textbf{full-scale GPU validation} (nanoGPT to a target validation loss) to put
+an absolute number on the real-hardware speedup and to test the convergence
+question that the timing model cannot. The simulator, policy, validation harness,
+and a turnkey runbook for the GPU headline run are available at the repository.
+
+% ===========================================================================
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}
