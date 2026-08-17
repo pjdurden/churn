@@ -10,3 +10,7 @@ scripts/sign-commits.sh
 # local scratch / unrelated notes
 canteen-form.txt
 canteen-reply.txt
+paper/SUBMISSION.md
+paper/ZENODO-fields.txt
+paper/GOOGLE-SCHOLAR.txt
+paper/PROFILES.txt
