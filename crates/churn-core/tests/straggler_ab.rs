@@ -73,3 +73,61 @@ fn transient_straggler_rejoins_and_is_not_evicted() {
         "transient straggler should rejoin a later round"
     );
 }
+
+#[test]
+fn headline_metrics_are_in_worker_time() {
+    let r = ab_compare(
+        &load("persistent_straggler.json"),
+        StragglerConfig::default(),
+    );
+    assert_eq!(r.baseline.wall_clock.0, 92_050);
+    assert_eq!(r.straggler.wall_clock.0, 20_053);
+
+    // Baseline: 3 fast workers x 5 rounds x 2 steps x 1000, plus the slow worker's
+    // 1000 (scheduled before the injection lands) + 9 x 10_000.
+    assert_eq!(r.baseline.compute_busy_time, 30_000 + 91_000);
+    // Three workers idle 9000 in round 0 and 18_000 in each of rounds 1 to 4.
+    assert_eq!(r.baseline.straggler_stall_time, 3 * (9_000 + 4 * 18_000));
+
+    // Straggler policy: the slow worker completes round 0 only.
+    assert_eq!(r.straggler.compute_busy_time, 30_000 + 11_000);
+
+    assert!((r.baseline.utilization() - 0.33).abs() < 0.005);
+    assert!((r.straggler.utilization() - 0.60).abs() < 0.005);
+}
+
+/// Sizes the healthy cohort from the scenario so the tests below can vary it.
+fn scenario(workers: u32, stragglers: u32, factor: u32, rounds: u64) -> Scenario {
+    let mut v: serde_json::Value =
+        serde_json::to_value(load("persistent_straggler.json")).expect("serializable");
+    v["target_outer_steps"] = rounds.into();
+    v["horizon"] = 1_000_000_000u64.into();
+    v["workers"] = (0..workers)
+        .map(|id| {
+            serde_json::json!({"id": id, "join_at": 0, "inner_step_mean": 1000, "inner_step_jitter": 0})
+        })
+        .collect();
+    v["injects"] = (workers - stragglers..workers)
+        .map(|id| serde_json::json!({"op": "Slow", "id": id, "at": 0, "factor": factor}))
+        .collect();
+    Scenario::from_json(&v.to_string()).expect("valid scenario")
+}
+
+#[test]
+fn speedup_depends_on_run_length_and_slow_factor() {
+    let speedup = |s: Scenario| ab_compare(&s, StragglerConfig::default()).wall_clock_speedup();
+    assert!((speedup(scenario(4, 1, 10, 5)) - 4.59).abs() < 0.01);
+    assert!((speedup(scenario(4, 1, 10, 200)) - 8.94).abs() < 0.01);
+    assert!((speedup(scenario(4, 1, 2, 5)) - 1.66).abs() < 0.01);
+}
+
+#[test]
+fn no_gain_when_stragglers_exceed_the_quorum_slack() {
+    // Default quorum 0.75: ceil(0.75 * n) must arrive, so more than a quarter of the
+    // swarm being slow (or any straggler with n <= 3) leaves the policy waiting.
+    for (n, k) in [(3, 1), (4, 2), (8, 3)] {
+        let r = ab_compare(&scenario(n, k, 10, 20), StragglerConfig::default());
+        assert_eq!(r.straggler.wall_clock, r.baseline.wall_clock, "{k} of {n}");
+        assert_eq!(r.straggler.evictions, 0, "{k} of {n}");
+    }
+}

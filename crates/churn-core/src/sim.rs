@@ -35,6 +35,11 @@ pub struct Simulator {
     inner_progress: BTreeMap<WorkerId, u32>,
     /// Workers that have reached the open barrier, in arrival order.
     arrived: Vec<WorkerId>,
+    /// When each member in `arrived` reached the barrier this round.
+    arrived_at: BTreeMap<WorkerId, Time>,
+    /// Duration of each worker's in-flight inner step, credited to
+    /// `compute_busy_time` only when that step completes in its own round.
+    step_duration: BTreeMap<WorkerId, u64>,
     /// Time the current round's first inner step started (for stall accounting).
     round_started_at: Time,
     /// Time the barrier opened (first arrival), if it has.
@@ -68,6 +73,8 @@ impl Simulator {
             pending_joins: Vec::new(),
             inner_progress: BTreeMap::new(),
             arrived: Vec::new(),
+            arrived_at: BTreeMap::new(),
+            step_duration: BTreeMap::new(),
             round_started_at: Time::ZERO,
             barrier_opened_at: None,
         };
@@ -181,7 +188,7 @@ impl Simulator {
         let mean = w.inner_step_mean;
         let jitter = w.inner_step_jitter;
         let dur = self.rng.duration(mean, jitter);
-        self.metrics.compute_busy_time += dur;
+        self.step_duration.insert(id, dur);
         let at = self.clock.saturating_add(dur);
         self.queue.schedule(
             at,
@@ -265,6 +272,7 @@ impl Simulator {
         if !w.is_participating() {
             return;
         }
+        self.metrics.compute_busy_time += self.step_duration.remove(&id).unwrap_or(0);
         let step = {
             let p = self.inner_progress.entry(id).or_insert(0);
             *p += 1;
@@ -305,6 +313,7 @@ impl Simulator {
             }
         }
         self.arrived.push(id);
+        self.arrived_at.insert(id, self.clock);
         self.emit(Event::MemberArrived {
             at: self.clock,
             id,
@@ -371,8 +380,12 @@ impl Simulator {
         }
         // Straggler stall = time from barrier open to resolution (everyone past
         // the barrier idled waiting for the slowest arrival or the deadline).
-        if let Some(opened) = self.barrier_opened_at {
-            self.metrics.straggler_stall_time += self.clock.0.saturating_sub(opened.0);
+        // Every arrived worker waits from its own arrival, so the stall is summed
+        // over workers. That puts it in the same unit as `compute_busy_time`.
+        for id in &self.arrived {
+            if let Some(at) = self.arrived_at.get(id) {
+                self.metrics.straggler_stall_time += self.clock.0.saturating_sub(at.0);
+            }
         }
         self.emit(Event::OuterStepResolved {
             at: self.clock,
@@ -411,6 +424,7 @@ impl Simulator {
         self.metrics.wall_clock = self.clock;
         self.current_round += 1;
         self.arrived.clear();
+        self.arrived_at.clear();
         self.barrier_opened_at = None;
         self.barrier_resolved = false;
         self.round_started_at = self.clock;

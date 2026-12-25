@@ -190,13 +190,13 @@ fn straggler_sidelines_then_evicts_without_unbounded_wait() {
         "expected the persistent straggler evicted once"
     );
     // Bounded stall: round 0 is a cold start (no deadline history yet) so it waits
-    // for the from-start straggler ≈9000µs to seed the estimate; every round after
-    // pays only a ~1µs deadline stall. That stays an order of magnitude below the
-    // baseline, which pays ≈18000µs EVERY round. (If you make the straggler emerge
+    // for the from-start straggler: three workers idle ≈9000µs each, ≈27000µs, to
+    // seed the estimate; every round after pays only a ~1µs deadline stall per
+    // worker. The baseline pays ≈54000µs of worker-time EVERY round. (If you make the straggler emerge
     // after round 0 instead, this drops to a few µs — but the scenario here has it
     // slow from t=0, so accept the one cold-start round.)
     assert!(
-        m.straggler_stall_time < 12_000,
+        m.straggler_stall_time < 30_000,
         "expected bounded straggler stall, got {}",
         m.straggler_stall_time
     );

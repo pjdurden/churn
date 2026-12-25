@@ -9,9 +9,11 @@ pub struct Metrics {
     /// Logical time the target-th outer step resolved (or the horizon if unmet).
     pub wall_clock: Time,
     pub outer_steps_completed: u64,
-    /// Sum of inner-step durations actually executed.
+    /// Worker-time spent on inner steps that completed in their own round. Steps
+    /// still in flight when a round moves on, or when the run ends, do not count.
     pub compute_busy_time: u64,
-    /// Time workers spent blocked at barriers waiting on the slowest arrivals.
+    /// Worker-time blocked at barriers waiting on the slowest arrivals, summed over
+    /// the workers waiting (three workers idle for 1 ms is 3 ms).
     pub straggler_stall_time: u64,
     /// Time spent waiting on joiners fetching shared state.
     pub joiner_stall_time: u64,
@@ -33,8 +35,9 @@ impl Metrics {
         }
     }
 
-    /// Fraction of (busy + straggler-stall) time spent doing compute. 1.0 means no
-    /// stall. Returns 1.0 when no time has elapsed.
+    /// Fraction of (busy + straggler-stall) worker-time spent doing compute. 1.0
+    /// means no stall. Collective time and discarded steps are not included, so this
+    /// is a barrier-idleness measure. Returns 1.0 when no time has elapsed.
     pub fn utilization(&self) -> f64 {
         let denom = self.compute_busy_time + self.straggler_stall_time;
         if denom == 0 {
