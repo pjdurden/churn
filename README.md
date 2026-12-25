@@ -17,11 +17,12 @@ already handles **dead** nodes — heartbeat eviction, elastic join/leave, mid-t
 Two things are under-served:
 
 1. **Stragglers — alive but slow.** A single slow-but-alive node drags the whole DiLoCo round.
-   There's no adaptive deadline, no partial-participation outer step, no graduated slow-node response.
+   OpenDiLoCo can skip slow peers after a fixed timeout (600 s by default) or not wait at all; `churn`
+   studies an adaptive deadline with a quorum and a graduated slow-node response.
 2. **No deterministic churn/fault testbed.** Reproducing a partition, a crash mid-collective, or a
    slow-node scenario requires real GPUs and is non-deterministic.
 
-`churn` builds the reproducible testbed first, then uses it to build and *prove* the missing
+`churn` builds the reproducible testbed first, then uses it to build and compare a
 straggler policy.
 
 ## Highlights
@@ -31,8 +32,8 @@ straggler policy.
   property test and committed golden traces.
 - **Pluggable `Policy` seam.** The engine owns time/membership/network/events; a policy owns only the
   round decisions.
-  - `BaselinePolicy` mirrors PRIME/PCCL today: barrier waits for everyone, dead nodes evicted by
-    heartbeat, stragglers block.
+  - `BaselinePolicy` is a wait-for-everyone barrier: dead nodes evicted by heartbeat, stragglers
+    block. It has no timeout, so it is a pessimistic stand-in for stacks that do.
   - `StragglerPolicy` adds an **adaptive per-round deadline** (`median + k·MAD` over a rolling
     arrival-offset history), **partial-participation quorum** with sidelining, and a **graduated
     slow-node response** (transient slow → rejoin; persistently slow → evict).
@@ -46,10 +47,31 @@ On a persistent-straggler scenario (4 workers, one 10× slow), `StragglerPolicy`
 | metric        | baseline | straggler |
 |---------------|---------:|----------:|
 | wall-clock    | 92,050 µs | 20,053 µs |
-| utilization   | 0.62     | 0.89      |
+| barrier utilization | 0.33 | 0.60 |
+| worker contributions merged | 20 | 16 |
 |               |          | **4.59× faster** |
 
 Baseline blocks on the straggler every round; the straggler policy sidelines it twice, then evicts it.
+Barrier utilization is worker-time computing over worker-time computing or waiting at the barrier.
+
+**This is time to 5 outer steps, not time to equal work or equal loss.** The straggler run merges 16
+worker updates where the baseline merges 20, so per merged update the gain is 3.67×. The ratio also
+follows from the scenario. Varying one input at a time (default policy config, 4 workers, one straggler,
+5 outer steps, no jitter unless stated):
+
+| change | speedup | per merged update |
+|--------|--------:|------------------:|
+| headline scenario | 4.59× | 3.67× |
+| straggler 2× slow instead of 10× | 1.66× | 1.33× |
+| 2 outer steps / 200 outer steps | 2.34× / 8.94× | 2.05× / 6.72× |
+| 1 MB state instead of 100 bytes (10 bytes/µs link) | 1.14× | 0.91× |
+| 3 workers, one slow | 1.00× | 1.00× |
+| 2 of 4 slow, or 3 of 8 slow (50 steps) | 1.00× | 1.00× |
+| 50 steps, ±200 µs jitter, 20 seeds | 6.99× (4.26 to 7.93) | 5.31× |
+
+The policy gives nothing once more than a quarter of the swarm is slow, because the default quorum of
+0.75 is never met without the stragglers. The model has no loss curve, so it cannot say whether
+dropping updates costs convergence.
 
 ## Layout
 
@@ -158,7 +180,8 @@ pathology that the straggler policy avoids).
 - ✅ **Python wheel** — `churn` bindings + scenario builders + `run()`/`compare()`.
 - ✅ **Joiner-stall modeling** — late joiners pay a bandwidth-modeled state fetch (`joiner_stall_time`).
 - ✅ **Real-stack validation** — a `torch.distributed`/gloo DiLoCo harness (`integration/`) runs both
-  policies on real code; the sim's straggler win **reproduces directionally** (see
+  policies on real code; the sim's straggler win **reproduces directionally**, at a much smaller
+  1.32× in the committed run against 5.5× in the sim calibrated to it (see
   [`integration/results/REPORT.md`](integration/results/REPORT.md)).
 - ✅ **CI gate** — GitHub Actions runs `cargo test`/`clippy`, the determinism proptest, golden-trace
   diffs, and the Python smoke tests on every push.

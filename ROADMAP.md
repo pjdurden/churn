@@ -38,11 +38,12 @@ real stacks.
 | Parameter sweeps, published wheels, plotting, docs site | ⏳ not started |
 
 **Demonstrated in-sim:** on a persistent-straggler scenario, `StragglerPolicy` is ~4.6× faster in
-wall-clock and lifts utilization 0.62 → 0.89 vs. the PRIME-mirroring baseline.
+wall-clock (time to 5 outer steps, merging 16 worker updates instead of 20) and lifts barrier
+utilization 0.33 → 0.60 vs. a wait-for-everyone baseline.
 
 **Validated on real code:** a `torch.distributed`/gloo DiLoCo loop (`integration/`) runs both policies
 on real 4-process runs; the straggler win **reproduces directionally** (slow rank sidelined then
-evicted, ~1.5× faster), and a calibrated sim predicts the same direction. See
+evicted, 1.32× faster), and a calibrated sim predicts the same direction. See
 [`integration/results/REPORT.md`](integration/results/REPORT.md).
 
 ## Roadmap

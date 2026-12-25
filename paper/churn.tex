@@ -40,17 +40,20 @@ Decentralized training methods such as DiLoCo make low-communication
 language-model training over commodity, geographically distributed hardware
 practical, and production stacks (e.g.\ Prime Intellect's
 \texttt{prime-diloco}/\texttt{PCCL}) already tolerate \emph{dead} nodes through
-heartbeat eviction and elastic join/leave. They do not, however, handle the
-\emph{slow-but-alive} straggler: a single node running at a fraction of peer
-throughput stalls every synchronous outer step, because the barrier waits for
-everyone. We present \textbf{StragglerPolicy}, a membership policy that adds an
+heartbeat eviction and elastic join/leave. Public code such as OpenDiLoCo offers
+only a fixed timeout or no waiting at all for the \emph{slow-but-alive} straggler.
+Under a wait-for-everyone barrier, a single node running at a fraction of peer
+throughput stalls every synchronous outer step.
+We present \textbf{StragglerPolicy}, a membership policy that adds an
 adaptive per-round soft deadline ($\mathrm{median}+k\!\cdot\!\mathrm{MAD}$ over a
 rolling arrival-offset history), a partial-participation quorum with sidelining,
 and a graduated slow-node response (transient slow $\rightarrow$ rejoin;
 persistently slow $\rightarrow$ evict). On a persistent-straggler scenario (four
 workers, one $10\times$ slow), StragglerPolicy is \textbf{$4.59\times$ faster}
-than a faithful PRIME/PCCL-style baseline \emph{in a deterministic discrete-event
-simulator}, raising worker utilization from $0.62$ to $0.89$. To establish that
+than a wait-for-everyone baseline \emph{in a deterministic discrete-event
+simulator}, raising barrier utilization from $0.33$ to $0.60$. The
+speedup is time to a fixed number of outer steps; the policy merges $16$ worker
+updates where the baseline merges $20$, so it is $3.67\times$ per merged update. To establish that
 this is not a simulation artifact, we re-run both policies unchanged on a real
 \texttt{torch.distributed}/gloo DiLoCo loop; the straggler win
 \emph{reproduces directionally} ($1.32\times$ faster on real code, slow rank
@@ -158,12 +161,12 @@ outer step), not a gradient shard. StragglerPolicy adapts the spirit of
 partial-participation and backup-worker ideas to elastic \emph{membership}
 decisions in this regime.
 
-\paragraph{What is missing.} Production decentralized stacks handle the
-dead/alive boundary well but resolve the outer step only on full membership, so
-a persistently slow member is paid for on every round until---if ever---it
-crashes. There is no soft deadline, no partial-participation outer step, and no
-mechanism to graduate a chronically slow node out of membership without a hard
-fault. That middle---``alive but slow''---is the gap this work fills.
+\paragraph{What is missing.} OpenDiLoCo already offers two answers to slow peers: a
+\texttt{WAIT\_FOR\_ALL} mode with a fixed timeout ($600$\,s by default), after which
+it skips the slowest peers, and a \texttt{NO\_WAIT} mode that averages as soon as
+the fastest peer is ready. Neither adapts the deadline to observed arrival times
+or graduates a chronically slow node out of membership. Our baseline has no
+timeout at all, so it is pessimistic relative to OpenDiLoCo as configured. That middle---``alive but slow''---is the gap this work fills.
 
 % ===========================================================================
 \section{The StragglerPolicy}
@@ -191,7 +194,7 @@ the decisions they return.
     whom) or to keep \emph{waiting}.
 \end{itemize}
 
-The \textbf{baseline} mirrors current practice: \texttt{on\_barrier\_open}
+The \textbf{baseline} is a wait-for-everyone barrier: \texttt{on\_barrier\_open}
 returns \emph{no} deadline (wait indefinitely for everyone),
 \texttt{on\_heartbeat\_miss} evicts, and \texttt{on\_deadline} resolves only once
 every member has arrived---never sidelining, never evicting a live node. A
@@ -347,13 +350,25 @@ policy.
 
 Table~\ref{tab:headline} reports the A/B. The baseline blocks on worker~3 every
 outer step: each round costs roughly the slow worker's inflated inner-step time,
-so all four workers spend most of the run idle at the barrier (utilization
-$0.62$). StragglerPolicy's deadline fires while worker~3 is still computing; the
+so all four workers spend most of the run idle at the barrier (barrier
+utilization $0.33$). StragglerPolicy's deadline fires while worker~3 is still computing; the
 healthy three meet quorum and the round resolves without it. Worker~3 is
 sidelined on successive rounds and, on reaching the sideline cap, evicted---after
 which the swarm runs unobstructed at three-worker full speed. The net effect is a
-\textbf{$4.59\times$} reduction in wall-clock to target and utilization up to
-$0.89$.
+\textbf{$4.59\times$} reduction in wall-clock to target and barrier utilization
+up to $0.60$. Utilization here is worker-time spent computing over worker-time
+spent computing or waiting at the barrier. The evicted worker's updates are lost:
+the run merges $16$ worker updates against the baseline's $20$, so the gain per
+merged update is $3.67\times$.
+
+The ratio is a property of the scenario. With one input changed at a time it is
+$1.66\times$ for a $2\times$ straggler, $2.34\times$ for $2$ outer steps,
+$8.94\times$ for $200$, and $1.14\times$ with a $1$\,MB state payload (where the
+gain per merged update is $0.91\times$, a loss). It is exactly $1.00\times$ for
+three workers with one slow, and whenever more than a quarter of the swarm is
+slow, because the $0.75$ quorum is then never met without the stragglers. With
+$50$ outer steps and $\pm 200\,\mu s$ jitter it averages $6.99\times$ over $20$
+seeds (range $4.26$ to $7.93$).
 
 \begin{table}[t]
 \centering
@@ -363,7 +378,8 @@ $0.89$.
 metric (simulation) & baseline & StragglerPolicy \\
 \midrule
 wall-clock ($\mu s$) & $92{,}050$ & $20{,}053$ \\
-utilization          & $0.62$     & $0.89$ \\
+barrier utilization  & $0.33$     & $0.60$ \\
+merged updates       & $20$       & $16$ \\
 sidelines            & $0$        & $2$ \\
 evictions            & $0$        & $1$ \\
 \midrule
@@ -446,8 +462,8 @@ $1.32\times$ should be read as ``the win is real and reproduces,'' not as the
 production speedup. A full nanoGPT-to-convergence run on a GPU---scaffolded and
 documented in the repository but not executed here---would tighten the absolute
 number. \textbf{(3) Parameter sensitivity.} The deadline ($k$), quorum ($q$),
-and sideline cap ($M$) trade swarm progress against premature eviction; we report
-one configuration and have not yet mapped the failure surface (e.g.\ a quorum so
+and sideline cap ($M$) trade swarm progress against premature eviction; we vary
+the scenario but report one policy configuration, and have not mapped the failure surface (e.g.\ a quorum so
 low it evicts a node merely having a bad network minute). \textbf{(4) Adversarial
 and partition cases.} The policy assumes slowness is benign; Byzantine slow nodes
 and the interaction with network partitions are out of scope here.
