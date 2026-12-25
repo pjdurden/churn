@@ -32,6 +32,7 @@ win reproduces on real `torch.distributed`/gloo code.
   Re-run from there, eight A/B pairs on a heavily loaded 10-core Mac, straggler was faster in 7 of 8.
   Baseline first: 4.50x, 1.95x, 1.19x, 1.29x. Straggler first: 1.51x, 0.88x, 1.30x, 1.35x.
   Wall-clocks were 6 to 27 s against 3 to 4 s above, so these support the direction, not a magnitude.
+  Three more pairs once the load had dropped, with wall-clocks of 7 to 10 s: 1.58x, 1.43x, 1.22x.
 - The committed run starts the baseline first, so the baseline also pays the one-time torch start-up.
 - The calibrated simulator predicts 5.5x where the real run gave 1.32x. The measured gather time
   (258409 µs) is not reproduced by the fit: `calibrate.py` rounds the implied bandwidth
